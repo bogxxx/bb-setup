@@ -17,6 +17,14 @@ const SYMBOLS: Record<Modifier, string> = mac
   : { ctrlKey: "Ctrl", altKey: "Alt", shiftKey: "Shift", metaKey: "Meta" };
 const MODIFIERS = Object.keys(SYMBOLS) as Modifier[];
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "OS"]);
+const KEY_MODIFIER: Partial<Record<string, Modifier>> = {
+  Control: "ctrlKey",
+  Alt: "altKey",
+  AltGraph: "altKey",
+  Shift: "shiftKey",
+  Meta: "metaKey",
+  OS: "metaKey",
+};
 const NONE = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
 // ⇧ and ⌥ also type text, so their hints wait for the modifier held alone this
 // long, and a capital letter typed with Shift does no hint work at all.
@@ -51,6 +59,7 @@ let mods: Record<Modifier, boolean> = NONE;
 let held = false;
 let holding = 0;
 let chorded = false;
+let suppressed = false;
 let tagged: HTMLElement[] = [];
 let frame = 0;
 let dismissed: Element | null = null;
@@ -305,16 +314,46 @@ function schedule() {
  * type text, hints show once the modifiers stay down with no other key for
  * HOLD_MS. ⌃ waits too: on Windows and Linux it starts every copy and paste,
  * and hints at once flashed over the sidebar with each one. AltGr, which
- * Windows reports as Ctrl+Alt, types text too.
+ * Windows reports as Ctrl+Alt, types text too. Control+Shift is Wispr Flow's
+ * push-to-talk: it never shows pills, and releasing only one of those keys
+ * does not start the timer.
  */
+function modifiers(
+  event: KeyboardEvent,
+  releasing: boolean,
+): Record<Modifier, boolean> {
+  const changed = KEY_MODIFIER[event.key];
+  const state = { ...NONE };
+  for (const mod of MODIFIERS) {
+    state[mod] = releasing
+      ? event[mod] && changed !== mod
+      : event[mod] || changed === mod;
+  }
+  return state;
+}
+
 function wait(event: KeyboardEvent | null) {
   clearTimeout(holding);
   const down = MODIFIERS.some((key) => mods[key]);
-  if (!down) chorded = false;
+  const ctrlShift =
+    (mods.ctrlKey && mods.shiftKey) ||
+    (event?.type === "keyup" &&
+      ((event.key === "Shift" && mods.ctrlKey) ||
+        (event.key === "Control" && mods.shiftKey)));
+  if (!down) {
+    chorded = false;
+    suppressed = false;
+  } else if (ctrlShift) suppressed = true;
   else if (event && !MODIFIER_KEYS.has(event.key)) chorded = true;
   const altGraph = !!event?.getModifierState("AltGraph");
-  held = down && !chorded && mods.metaKey && !mods.ctrlKey && !altGraph;
-  if (!held && down)
+  held =
+    down &&
+    !chorded &&
+    !suppressed &&
+    mods.metaKey &&
+    !mods.ctrlKey &&
+    !altGraph;
+  if (!held && down && !suppressed)
     holding = window.setTimeout(() => {
       held = true;
       paint();
@@ -324,7 +363,7 @@ function wait(event: KeyboardEvent | null) {
 function keydown(event: KeyboardEvent) {
   // Skip our own search shortcut.
   if (!event.isTrusted) return;
-  mods = event;
+  mods = modifiers(event, false);
   if (handle(event)) {
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -420,7 +459,7 @@ function search() {
 }
 
 function release(event: Event) {
-  mods = event instanceof KeyboardEvent ? event : NONE;
+  mods = event instanceof KeyboardEvent ? modifiers(event, true) : NONE;
   wait(event instanceof KeyboardEvent ? event : null);
   schedule();
 }
@@ -469,6 +508,7 @@ export function start({ signal }: { signal: AbortSignal }) {
     clearTimeout(holding);
     held = false;
     chorded = false;
+    suppressed = false;
     tagged.forEach(clear);
     tagged = [];
     clearTimeout(unhiding);

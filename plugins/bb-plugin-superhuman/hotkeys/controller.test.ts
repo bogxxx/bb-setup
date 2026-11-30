@@ -274,13 +274,110 @@ it("numbers only the sidebar rows on show, as BB does", () => {
   document.body.append(nav);
   // jsdom has no layout; a browser answers this from the rendered box.
   nav.querySelector("a")!.checkVisibility = () => false;
-  window.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", ctrlKey: true }));
+  window.dispatchEvent(new KeyboardEvent("keyup", { key: "c", ctrlKey: true }));
   vi.advanceTimersByTime(HOLD_MS);
   expect(pills().filter(([text]) => text !== "Switch model")).toEqual([
     ["First", "1"],
     ["Second", "2"],
   ]);
   nav.remove();
+  vi.useRealTimers();
+});
+
+it("clears pills when a modifier keyup still reports that modifier", () => {
+  vi.useFakeTimers();
+  document.body.insertAdjacentHTML(
+    "afterbegin",
+    '<button aria-keyshortcuts="Control+Shift+O">New thread</button>',
+  );
+  const key = (init: KeyboardEventInit) =>
+    window.dispatchEvent(new KeyboardEvent("keyup", init));
+  const hint = (text: string) => pills().some(([label]) => label === text);
+
+  key({ key: "c", ctrlKey: true });
+  vi.advanceTimersByTime(HOLD_MS);
+  expect(hint("New thread")).toBe(true);
+  key({ key: "Control", ctrlKey: true });
+  vi.advanceTimersToNextFrame();
+  expect(hint("New thread")).toBe(false);
+  vi.advanceTimersByTime(HOLD_MS);
+  vi.advanceTimersToNextFrame();
+  expect(hint("New thread")).toBe(false);
+
+  key({ key: "c", metaKey: true });
+  vi.advanceTimersByTime(HOLD_MS);
+  expect(hint("Switch model")).toBe(true);
+  key({ key: "Meta", metaKey: true });
+  vi.advanceTimersToNextFrame();
+  expect(hint("Switch model")).toBe(false);
+  vi.advanceTimersByTime(HOLD_MS);
+  vi.advanceTimersToNextFrame();
+  expect(hint("Switch model")).toBe(false);
+  vi.useRealTimers();
+});
+
+it("never shows pills for Control+Shift and clears a revealed Control hold", () => {
+  vi.useFakeTimers();
+  document.body.insertAdjacentHTML(
+    "afterbegin",
+    '<button aria-keyshortcuts="Control+Shift+O">New thread</button>',
+  );
+  const key = (init: KeyboardEventInit) =>
+    window.dispatchEvent(new KeyboardEvent("keyup", init));
+  const hints = () => pills().some(([text]) => text === "New thread");
+
+  key({ key: "a", ctrlKey: true, shiftKey: true });
+  vi.advanceTimersByTime(HOLD_MS);
+  vi.advanceTimersToNextFrame();
+  expect(hints()).toBe(false);
+
+  key({ key: "Shift", ctrlKey: true });
+  vi.advanceTimersByTime(HOLD_MS);
+  vi.advanceTimersToNextFrame();
+  expect(hints()).toBe(false);
+
+  key({ key: "Control", ctrlKey: true });
+  key({ key: "c", ctrlKey: true });
+  vi.advanceTimersByTime(HOLD_MS);
+  expect(hints()).toBe(true);
+
+  key({ key: "Shift", ctrlKey: true });
+  vi.advanceTimersToNextFrame();
+  expect(hints()).toBe(false);
+  vi.advanceTimersByTime(HOLD_MS);
+  vi.advanceTimersToNextFrame();
+  expect(hints()).toBe(false);
+
+  key({ key: "Control", ctrlKey: true });
+  key({ key: "c", ctrlKey: true });
+  vi.advanceTimersByTime(HOLD_MS);
+  expect(hints()).toBe(true);
+  vi.useRealTimers();
+});
+
+it("clears a revealed hold on blur", () => {
+  vi.useFakeTimers();
+  document.body.insertAdjacentHTML(
+    "afterbegin",
+    '<button aria-keyshortcuts="Control+Shift+O">New thread</button>',
+  );
+  const key = (init: KeyboardEventInit) =>
+    window.dispatchEvent(new KeyboardEvent("keyup", init));
+  const hint = (text: string) => pills().some(([label]) => label === text);
+
+  key({ key: "c", ctrlKey: true });
+  vi.advanceTimersByTime(HOLD_MS);
+  expect(hint("New thread")).toBe(true);
+  window.dispatchEvent(new Event("blur"));
+  vi.advanceTimersToNextFrame();
+  expect(hint("New thread")).toBe(false);
+
+  key({ key: "Shift", metaKey: true });
+  vi.advanceTimersToNextFrame();
+  expect(hint("Switch model")).toBe(true);
+  window.dispatchEvent(new Event("blur"));
+  vi.advanceTimersToNextFrame();
+  expect(hint("Switch model")).toBe(false);
   vi.useRealTimers();
 });
 

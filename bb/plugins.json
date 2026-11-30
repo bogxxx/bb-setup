@@ -13,13 +13,19 @@
     },
     {
       "id": "ai-usage",
-      "source": "repo:plugins/bb-plugin-ai-usage",
+      "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-ai-usage",
       "enabled": true
     },
     {
       "id": "animation",
       "source": "git:https://github.com/MacHatter1/bb-plugin-animation.git@semver:^0.1.0",
       "enabled": true
+    },
+    {
+      "id": "archived-toggle",
+      "source": "git:https://github.com/brzvsk/bb-plugins.git@semver:archived-toggle/:^0.1.0",
+      "enabled": true,
+      "subdirectory": "plugins/archived-toggle"
     },
     {
       "id": "auto-update",
@@ -35,7 +41,7 @@
     },
     {
       "id": "burn",
-      "source": "git:/home/opc/src/burn@d2e2da03137b36386ecbfdfd3afd8f1bbea35624",
+      "source": "path:/home/opc/src/burn",
       "enabled": true
     },
     {
@@ -51,14 +57,8 @@
       "subdirectory": "plugins/bb-plugin-claude-subagents"
     },
     {
-      "id": "loom",
-      "source": "git:https://github.com/kalindudc/bb-marketplace.git@semver:loom/:>=0.1.0 <1.0.0",
-      "enabled": false,
-      "subdirectory": "plugins/loom"
-    },
-    {
       "id": "resource-monitor",
-      "source": "repo:plugins/bb-plugin-resource-monitor",
+      "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-resource-monitor",
       "enabled": true
     },
     {
@@ -69,12 +69,17 @@
     },
     {
       "id": "storage-cleaner",
-      "source": "repo:plugins/bb-plugin-storage-cleaner",
+      "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-storage-cleaner",
       "enabled": true
     },
     {
       "id": "superhuman",
-      "source": "repo:plugins/bb-plugin-superhuman",
+      "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-superhuman",
+      "enabled": true
+    },
+    {
+      "id": "thread-board",
+      "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-thread-board",
       "enabled": true
     },
     {
@@ -89,13 +94,13 @@
     "ask-user-question": true,
     "automations": true,
     "bb--composer": true,
-    "bb--connect-next": true,
     "bb--git": true,
     "bb--github-pr-status": true,
     "bb--github-star": true,
     "bb--mcp": false,
     "bb--prompt-library": true,
     "bb--provider-usage": true,
+    "bb--server-switcher": false,
     "bb--storage-retention": false,
     "bb-account": true,
     "bb-ai": true,

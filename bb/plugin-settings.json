@@ -3,12 +3,10 @@
     "customAgents": "[{\"id\":\"github-copilot-cli\",\"displayName\":\"GitHub Copilot\",\"command\":\"copilot-acp\",\"args\":[],\"env\":{},\"modelCli\":{\"listArgs\":[\"--list-models\"],\"selectFlag\":\"--model\",\"primaryModels\":[]}},{\"id\":\"github-copilot-sopra\",\"displayName\":\"GitHub Copilot (SopraSteria)\",\"command\":\"copilot-acp-sopra\",\"args\":[],\"env\":{},\"modelCli\":{\"listArgs\":[\"--list-models\"],\"selectFlag\":\"--model\",\"primaryModels\":[]}},{\"id\":\"antigravity\",\"displayName\":\"Gravity\",\"command\":\"agy\",\"args\":[\"acp\"],\"env\":{}}]"
   },
   "provider-claude-code": {
+    "chromeEnabled": true,
     "sandboxEnabled": false
   },
   "push-notifications": {
     "childLevel": "muted"
-  },
-  "role-picker": {
-    "defaultRole": "orchestrator"
   }
 }
