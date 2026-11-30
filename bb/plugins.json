@@ -81,11 +81,6 @@
       "id": "thread-board",
       "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-thread-board",
       "enabled": true
-    },
-    {
-      "id": "thread-board",
-      "source": "repo:plugins/bb-plugin-thread-board",
-      "enabled": true
     }
   ],
   "builtinsEnabled": {
