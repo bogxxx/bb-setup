@@ -63,9 +63,9 @@ Leave these model lines as written:
 - cantrip-plan and cantrip-review: `gemini-4-neon[effort=medium,fast=false]`
 - cantrip-explore and cantrip-implement: `grok-4.7[reasoning_effort=xhigh,fast=false]`
 
-Do not replace a bracket pin with a picker slug. The BB Cursor catalog does not list `muse-wonder`, `gemini-4-neon`, `grok-4.7`, or `claude-opus-5-5`. Those pins are for Cursor's own subagents. Do not pass them to `bb thread spawn --provider acp-cursor`. In BB, a `spawn plan` or `spawn review` from a Cursor orchestrator runs at that orchestrator's reasoning level instead, passed through unchanged because the catalog does not list Neon.
+Do not replace a bracket pin with a picker slug. The BB Cursor catalog does not list `muse-wonder`, `gemini-4-neon`, `grok-4.7`, or `claude-opus-5-5`. Those pins are for Cursor's own subagents. Do not pass them to `bb thread spawn --provider acp-cursor`. In BB, a Cursor orchestrator's `spawn plan` or `spawn review` tries three steps: (1) Cursor Neon at that orchestrator's reasoning level, passed through because the catalog does not list Neon; (2) Antigravity `gemini-4-neon` at fixed `medium` (`mode=plan` for plan only; not fitted to the orchestrator's effort, and the Neon file's service tier is not copied); (3) Cursor `grok-4.7` at fixed `xhigh` with `serviceTier: "default"` and `context=500k` (not fitted). Cursor work can move to Antigravity for this fallback chain only. `Upgrade your plan to continue` is not the report: wait for the replacement thread id from the plugin, read `bb thread output <id>`, and do not tell the user to upgrade.
 
-Inside Cursor, review with `cantrip-review`.
+Inside Cursor, in-process review uses `cantrip-review`. A BB `spawn review` uses the chain above.
 
 ## GitHub Copilot (`acp-github-copilot-cli` and `acp-github-copilot-sopra`)
 
@@ -111,6 +111,8 @@ Spawn the review with the `spawn` tool, name `review`, and `worker` set to the c
 ## Effort in BB spawns
 
 `spawn plan` and `spawn review` run at the calling orchestrator's reasoning level, fitted to the target model's catalog levels (`lib/effort.ts`). A level the model does not list moves to the nearest listed one below it. A model the catalog does not list gets the orchestrator's level as it is. When that level cannot be read, the spawn pins apply (`medium`). Copilot ids swap their `-<level>` suffix only to a listed id. `spawn explore` and `spawn contribute` keep their pins.
+
+A Cursor orchestrator's BB `spawn plan` and `spawn review` keep that fitting on step 1 only (Cursor Neon at the orchestrator's effort). Step 2 is Antigravity `gemini-4-neon` at fixed `medium` (`mode=plan` for plan only; not fitted). Step 3 is Cursor `grok-4.7` at fixed `xhigh` with `serviceTier: "default"` and `context=500k` (not fitted). `Upgrade your plan to continue` is not the report: wait for the replacement thread id, read `bb thread output <id>`, and do not tell the user to upgrade.
 
 Not affected: the in-process Copilot planner (`-medium` in its agent file), the in-process Cursor planner and reviewer (bracket pins), explore and contribute, and the orchestrator and prompt generator levels.
 

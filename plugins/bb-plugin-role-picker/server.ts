@@ -78,8 +78,14 @@ type SpawnSpec = {
   providerId: string;
   model?: string;
   reasoningLevel?: string;
+  // Set explicitly so a fallback does not inherit a tier from an agent file. "default" keeps Grok off Fast.
+  serviceTier?: string;
   sessionOptions?: Record<string, string>;
   agent?: AgentRef;
+  // Omitted means fitted to the orchestrator's effort. false keeps a fallback at its own pin.
+  fitEffort?: boolean;
+  // Quota-block model segment. Does not change reviewerModelKey, so plan and review can share one Neon block.
+  blockModel?: string;
 };
 
 // Copilot model ids are the copilot-acp picker ids, <model>[-standard][-<effort>]: no -standard
@@ -100,22 +106,43 @@ const REVIEWERS: Record<string, SpawnSpec> = {
   "gemini-alt": { providerId: "acp-antigravity", model: ANTIGRAVITY_GEMINI_FALLBACK, reasoningLevel: "medium" },
   "claude-opus": { providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "medium" },
   codex: { providerId: "codex", model: "gpt-6.1-sol", reasoningLevel: "medium" },
-  // cantrip-review: its model and instructions come from the agent file.
-  cursor: { providerId: "acp-cursor", agent: { dir: ".cursor", name: "cantrip-review.md" } },
+  // cantrip-review: its model and instructions come from the agent file. The Neon block is shared with plan.
+  cursor: { providerId: "acp-cursor", agent: { dir: ".cursor", name: "cantrip-review.md" }, blockModel: "gemini-4-neon" },
+  // Fixed medium. No service tier: do not copy fast=false from the Neon agent file, and do not fit effort.
+  "antigravity-neon": {
+    providerId: "acp-antigravity",
+    model: "gemini-4-neon",
+    reasoningLevel: "medium",
+    agent: { dir: ".cursor", name: "cantrip-review.md" },
+    fitEffort: false,
+  },
+  // Fixed xhigh, off Fast, 500k context. Not fitted to the orchestrator's effort.
+  "cursor-grok": {
+    providerId: "acp-cursor",
+    model: "grok-4.7",
+    reasoningLevel: "xhigh",
+    serviceTier: "default",
+    sessionOptions: { context: "500k" },
+    agent: { dir: ".cursor", name: "cantrip-review.md" },
+    fitEffort: false,
+  },
 };
 
 // The reviewer chain for a worker on a provider, tried in order when one runs out of quota.
-// No entry runs on the worker's provider. No exact provider and model pair appears twice, so two
-// steps may share a provider when they use separately limited models (Antigravity's Argon and
-// Gemini fallback). Copilot and Cursor review inside themselves on another vendor's model
-// (Copilot's GPT worker gets Opus; Cursor gets cantrip-review on Gemini Neon).
+// No entry runs on the worker's provider, except Copilot and the Cursor chain below. No exact
+// provider and model pair appears twice, so two steps may share a provider when they use
+// separately limited models (Antigravity's Argon and Gemini fallback; Cursor Neon and Cursor Grok).
+// Copilot reviews inside itself on another vendor's model (the GPT worker gets Opus).
+// A Cursor orchestrator tries Cursor Neon, then Antigravity Neon at fixed medium, then Cursor
+// Grok at fixed xhigh. The Neon block is keyed gemini-4-neon, so a Neon quota does not skip Grok.
+// Cursor work leaves Cursor only for that Antigravity step.
 // A Claude worker is never reviewed by a Claude model (Opus or Haiku). Everyone else gets
 // Opus 5.5 second, unless it is already first.
 const REVIEW_ORDER: Record<string, string[]> = {
   "claude-code": ["gemini", "copilot-sol", "gemini-alt", "cursor"],
   "acp-github-copilot-cli": ["copilot-opus"],
   "acp-github-copilot-sopra": ["copilot-opus"],
-  "acp-cursor": ["cursor"],
+  "acp-cursor": ["cursor", "antigravity-neon", "cursor-grok"],
   "acp-antigravity": ["copilot-opus", "codex", "claude-opus"],
   codex: ["gemini", "claude-opus", "copilot-sol"],
 };
@@ -155,6 +182,11 @@ function reviewerLabel(spec: SpawnSpec): string {
   return `${spec.providerId}/${reviewerModelKey(spec)}`;
 }
 
+/** The model segment of a quota block. blockModel lets Cursor plan and review share gemini-4-neon. */
+function blockModelKey(spec: SpawnSpec): string {
+  return spec.blockModel ?? reviewerModelKey(spec);
+}
+
 function chainProviders(record: ReviewRecord): string {
   return record.chain.map((_, i) => reviewerLabel(reviewerAt(record, i))).join(", ");
 }
@@ -187,6 +219,52 @@ export function spawnSpec(parentProviderId: string, name: Exclude<SpawnName, "re
   return { providerId: parentProviderId };
 }
 
+/** Planner steps for a Cursor orchestrator. Other providers keep the single spawnSpec pin. */
+function planChain(parentProviderId: string): SpawnSpec[] {
+  if (parentProviderId !== "acp-cursor") return [];
+  return [
+    { ...spawnSpec("acp-cursor", "plan"), blockModel: "gemini-4-neon" },
+    {
+      providerId: "acp-antigravity",
+      model: "gemini-4-neon",
+      reasoningLevel: "medium",
+      sessionOptions: { mode: "plan" },
+      agent: { dir: ".cursor", name: "cantrip-plan.md" },
+      fitEffort: false,
+    },
+    {
+      providerId: "acp-cursor",
+      model: "grok-4.7",
+      reasoningLevel: "xhigh",
+      serviceTier: "default",
+      sessionOptions: { context: "500k" },
+      agent: { dir: ".cursor", name: "cantrip-plan.md" },
+      fitEffort: false,
+    },
+  ];
+}
+
+/**
+ * Spec fields win over the agent file. A step with its own model does not inherit serviceTier
+ * (so Antigravity Neon does not copy fast=false). fitEffort runs only when asked and not disabled.
+ */
+function launchPin(
+  spec: SpawnSpec,
+  defined: { model?: string; reasoningLevel?: string; serviceTier?: string } | undefined,
+  orchestratorLevel: string | null | undefined,
+  catalog: CatalogModel[] | null,
+): { model?: string; reasoningLevel?: string; serviceTier?: string } {
+  let pin: EffortPin = {
+    model: spec.model ?? defined?.model,
+    reasoningLevel: spec.reasoningLevel ?? defined?.reasoningLevel,
+  };
+  if (orchestratorLevel && spec.fitEffort !== false) {
+    pin = fitEffort(pin, orchestratorLevel, catalog, { suffixed: COPILOT_PROVIDERS.has(spec.providerId) });
+  }
+  const serviceTier = spec.serviceTier !== undefined ? spec.serviceTier : spec.model ? undefined : defined?.serviceTier;
+  return { model: pin.model, reasoningLevel: pin.reasoningLevel, serviceTier };
+}
+
 const DEFAULT_BLOCK_MS = 60 * 60 * 1000;
 
 // Some providers do not fail the turn on quota: they reply with a short notice and complete the turn.
@@ -217,16 +295,27 @@ export function quotaNoticeUntil(text: string | null, now = Date.now()): number 
   return now + (ms || DEFAULT_BLOCK_MS);
 }
 
+/**
+ * Cursor turns a plan-limit stop into this completed assistant message.
+ * The whole reply must be that sentence, so a report that mentions upgrading is not a notice.
+ */
+export function isUpgradePlanNotice(text: string | null): boolean {
+  const trimmed = (text ?? "").trim();
+  return /^upgrade your plan to continue\.?$/i.test(trimmed);
+}
+
 type ReviewRecord = {
   orchestratorId: string;
-  worker: string;
+  // Review records name the worker. Plan records omit it. Missing kind is a review (older records).
+  worker?: string;
   body: string;
   chain: (SpawnSpec | string)[];
   index: number;
   projectId: string;
   environmentId: string | null;
-  // The orchestrator's reasoning level when the review was spawned. Optional: older records have none.
+  // The orchestrator's reasoning level when the chain was spawned. Optional: older records have none.
   orchestratorLevel?: string | null;
+  kind?: "review" | "plan";
 };
 
 /**
@@ -311,7 +400,7 @@ export function procedure(providerId: string, role: Role): string {
     "Do not name the model and do not say which agent it is. spawn reads that from the agent file.",
     "explore may use the terminal. contribute is the only one that edits.",
     "Review loop: spawn contribute first and read its report when bb wakes you. Then spawn review with worker set to the contribute thread id. The reviewer sends defects straight to that worker, which fixes them and replies, up to two rounds. A wake-up from the worker's fix round (output starting FIXED round or BLOCKED) while its reviewer is still running needs no action: end your turn again. Act on the reviewer's output alone: CLEAN, or ESCALATE with the findings left. On ESCALATE, tell the same worker to fix the remaining findings. Do not ask the user.",
-    "Each review runs on a provider other than the worker's. If a reviewer stops on a provider quota, the plugin moves the review to the next provider and messages you the new reviewer thread id: use that one's report instead. If a reviewer ends in error and no such message comes, spawn review again with the same worker; spawn skips providers that are out of quota.",
+    "Each review runs on a provider other than the worker's. " + CHAIN_MOVE + " Use the replacement's report instead. If a reviewer ends in error and no such message comes, spawn review again with the same worker; spawn skips providers that are out of quota.",
     SPAWN_FALLBACK,
     "You may also use the Task tool (in-session subagents such as explorer, planner, worker, reviewer) for short, bounded delegation. Use spawn for anything that should be its own bb thread, and always for review.",
   ].join(" ");
@@ -330,6 +419,9 @@ function planProtocol(): string {
 // GitHub Copilot rejects BB's stdio tool bridge (bb-bridge), so spawn and role_choice never reach it.
 const SPAWN_FALLBACK =
   "If spawn or role_choice is not in your tool list (GitHub Copilot does not load BB plugin tools), use the same thing from the terminal: bb plugin run role-picker show prints your role, and bb plugin run role-picker spawn <explore|contribute|plan|review> --assignment-file <path> [--worker <thr_id>] spawns exactly like the spawn tool (write the assignment to a file first. In bash: cat > \"$BB_THREAD_STORAGE/<name>.md\" <<'EOF', then the assignment, then EOF on its own line. In PowerShell: @' on its own line, the assignment, then '@ | Set-Content -LiteralPath \"$env:BB_THREAD_STORAGE\\<name>.md\" -Encoding utf8. Then pass --assignment-file \"$BB_THREAD_STORAGE/<name>.md\". The name is letters, digits, dot, underscore or hyphen, ending in .md. --assignment <text> is only for a one-line assignment; never put a command substitution in --assignment, because bash 3.2 breaks on apostrophes and the guard denies it). Use that bb plugin run form, not the bb roles shorthand: on Windows the shorthand can crash at exit with a libuv assertion and a non-zero code even though the command worked. Never stop and report that spawn is missing.";
+
+const CHAIN_MOVE =
+  "If a spawned plan or review stops on quota or replies Upgrade your plan to continue, that sentence is not the report. The plugin moves it to the next step and messages you the replacement thread id. Wait for that thread and read bb thread output <id>. Never tell the user to upgrade.";
 
 function reviewerProtocol(workerId: string, replaces?: string): string {
   return [
@@ -441,7 +533,8 @@ export default async function plugin(bb: BbPluginApi) {
     description:
       "Spawn one of the four agents: explore, contribute, plan, or review. Plan before any contribute unless the change is small and obvious. Returns the thread id immediately. A review takes the contribute thread id as worker and sends its defects straight to that worker. The orchestrator does no other work. The prompt generator role may call spawn with name explore only.",
     instructions:
-      "Orchestrators delegate with spawn (or the Task tool for short in-session work). If this spawn tool is missing (GitHub Copilot does not load BB plugin tools), run bb plugin run role-picker spawn <name> --assignment-file <path> [--worker <thr_id>] instead; it is identical. The only names are explore, contribute, plan, and review. contribute is the worker. plan only designs: root causes, logs, and investigation go to explore first, and plan gets the findings. Planning is the default: spawn plan before contribute, and skip it only when the change is small, unambiguous, obvious, and needs no exploration (state the skip in one line). spawn returns the thread id immediately, and bb wakes you when that thread ends its turn: end your turn instead of polling. Review loop: spawn contribute and read its report when woken; then spawn review with worker set to the contribute thread id. The reviewer sends defects to that worker and reports to you only at the end: CLEAN, or ESCALATE. Ignore wake-ups from the worker's fix rounds while its reviewer runs. Read bb thread output <id> before using a report. The prompt generator role may call spawn with name explore only.",
+      "Orchestrators delegate with spawn (or the Task tool for short in-session work). If this spawn tool is missing (GitHub Copilot does not load BB plugin tools), run bb plugin run role-picker spawn <name> --assignment-file <path> [--worker <thr_id>] instead; it is identical. The only names are explore, contribute, plan, and review. contribute is the worker. plan only designs: root causes, logs, and investigation go to explore first, and plan gets the findings. Planning is the default: spawn plan before contribute, and skip it only when the change is small, unambiguous, obvious, and needs no exploration (state the skip in one line). spawn returns the thread id immediately, and bb wakes you when that thread ends its turn: end your turn instead of polling. Review loop: spawn contribute and read its report when woken; then spawn review with worker set to the contribute thread id. The reviewer sends defects to that worker and reports to you only at the end: CLEAN, or ESCALATE. Ignore wake-ups from the worker's fix rounds while its reviewer runs. Read bb thread output <id> before using a report. The prompt generator role may call spawn with name explore only. " +
+        CHAIN_MOVE,
     presentation: {
       label: { pending: "Spawning agent", completed: "Spawned agent" },
     },
@@ -501,6 +594,7 @@ export default async function plugin(bb: BbPluginApi) {
       }
       if (name === "review") {
         const record: ReviewRecord = {
+          kind: "review",
           orchestratorId: ctx.threadId,
           worker,
           body,
@@ -510,7 +604,7 @@ export default async function plugin(bb: BbPluginApi) {
           environmentId: parent.environmentId ?? null,
           orchestratorLevel: await orchestratorLevel(ctx.threadId),
         };
-        const spawned = await spawnReviewer(record);
+        const spawned = await spawnChainStep(record);
         if (!spawned) {
           return fail(`No reviewer is available: every review provider for a ${parent.providerId} worker (${chainProviders(record)}) is out of quota or unavailable. Independent review did not run. Do not ask the user. Continue, and commit and propagate on the worker's verification.`);
         }
@@ -519,20 +613,45 @@ export default async function plugin(bb: BbPluginApi) {
           text: [
             `Spawned review as ${spawned.id} on ${spawned.providerId}. Status: ${spawned.status}.`,
             "spawn returns when the thread exists. It does not wait for the agent.",
-            "If this reviewer stops on a provider quota, you get a message with the replacement reviewer id; use that one's report instead.",
+            CHAIN_MOVE,
+            "Use the replacement's report instead.",
+            ...whenDone(spawned.id),
+          ].join("\n"),
+        };
+      }
+      if (name === "plan" && parent.providerId === "acp-cursor") {
+        const record: ReviewRecord = {
+          kind: "plan",
+          orchestratorId: ctx.threadId,
+          body,
+          chain: planChain(parent.providerId),
+          index: 0,
+          projectId: parent.projectId,
+          environmentId: parent.environmentId ?? null,
+          orchestratorLevel: await orchestratorLevel(ctx.threadId),
+        };
+        const spawned = await spawnChainStep(record);
+        if (!spawned) {
+          return fail(`No planner step is available: every planner for a ${parent.providerId} orchestrator (${chainProviders(record)}) is out of quota or unavailable. Do not ask the user to upgrade.`);
+        }
+        return {
+          ok: true,
+          text: [
+            `Spawned plan as ${spawned.id} on ${spawned.providerId}. Status: ${spawned.status}.`,
+            "spawn returns when the thread exists. It does not wait for the agent.",
+            CHAIN_MOVE,
             ...whenDone(spawned.id),
           ].join("\n"),
         };
       }
       const spec = spawnSpec(parent.providerId, name);
       const defined = spec.agent ? agentDefinition(spec.agent, (message) => bb.log.warn(message)) : undefined;
-      let pin: EffortPin = { model: defined?.model ?? spec.model, reasoningLevel: defined?.reasoningLevel ?? spec.reasoningLevel };
-      // A planner runs at the orchestrator's effort, fitted to its model; the pin is the fallback.
+      // A planner runs at the orchestrator's effort, fitted to its model, unless the spec turns fitting off.
       const level = name === "plan" ? await orchestratorLevel(ctx.threadId) : null;
-      if (level) {
-        const catalog = await catalogFor(spec.providerId, { projectId: parent.projectId, environmentId: parent.environmentId ?? null });
-        pin = fitEffort(pin, level, catalog, { suffixed: COPILOT_PROVIDERS.has(spec.providerId) });
-      }
+      const catalog = level && spec.fitEffort !== false
+        ? await catalogFor(spec.providerId, { projectId: parent.projectId, environmentId: parent.environmentId ?? null })
+        : null;
+      const pin = launchPin(spec, defined, level, catalog);
       const protocol = name === "contribute" ? workerProtocol() : name === "plan" ? planProtocol() : "";
       const prompt = [
         defined?.body,
@@ -552,7 +671,7 @@ export default async function plugin(bb: BbPluginApi) {
           : { environment: { type: "project-default" as const } }),
         ...(pin.model ? { model: pin.model } : {}),
         ...(pin.reasoningLevel ? { reasoningLevel: pin.reasoningLevel } : {}),
-        ...(defined?.serviceTier ? { serviceTier: defined.serviceTier } : {}),
+        ...(pin.serviceTier ? { serviceTier: pin.serviceTier } : {}),
         ...(spec.sessionOptions ? { sessionOptions: spec.sessionOptions } : {}),
         pluginMetadata: { role: "regular" },
         prompt,
@@ -563,6 +682,7 @@ export default async function plugin(bb: BbPluginApi) {
         text: [
           `Spawned ${name} as ${child.id}. Status: ${child.status}.`,
           "spawn returns when the thread exists. It does not wait for the agent.",
+          ...(name === "plan" ? [CHAIN_MOVE] : []),
           ...whenDone(child.id),
         ].join("\n"),
       };
@@ -674,9 +794,10 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
-  // Quota tracking. A provider that failed a reviewer on quota is skipped until its window resets.
+  // Quota tracking. A step that failed on quota is skipped until its window resets.
   const kv = bb.storage.kv;
   const reviewKey = (threadId: string) => `review:${threadId}`;
+  const planKey = (threadId: string) => `plan:${threadId}`;
 
   /** The reason a stored block is still active, or null when there is none or it has expired. */
   async function activeBlock(key: string): Promise<string | null> {
@@ -689,11 +810,12 @@ export default async function plugin(bb: BbPluginApi) {
     return null;
   }
 
-  /** Why a reviewer step is skipped, or null when it can be tried. */
+  /** Why a chain step is skipped, or null when it can be tried. */
   async function skipReason(spec: SpawnSpec, hostId: string | null): Promise<string | null> {
     const providerId = spec.providerId;
-    const model = reviewerModelKey(spec);
+    const model = blockModelKey(spec);
     // The provider-wide key is read first: it also holds blocks written before blocks were per model.
+    // A model block uses blockModel when set, so Cursor Neon plan and review share one key and Grok stays unblocked.
     const blocked = (await activeBlock(blockKey(providerId))) ?? (await activeBlock(blockKey(providerId, model)));
     if (blocked) return blocked;
     // Best effort: a provider whose usage report shows a used-up window, or no usable login, is skipped.
@@ -710,10 +832,11 @@ export default async function plugin(bb: BbPluginApi) {
     return null;
   }
 
-  async function spawnReviewer(
+  async function spawnChainStep(
     record: ReviewRecord,
     replaces?: string,
   ): Promise<{ id: string; status: string; providerId: string } | null> {
+    const kind = record.kind ?? "review";
     let hostId: string | null = null;
     try {
       hostId = await resolveReviewHostId(record, {
@@ -729,18 +852,19 @@ export default async function plugin(bb: BbPluginApi) {
       const providerId = spec.providerId;
       const skip = await skipReason(spec, hostId);
       if (skip) {
-        bb.log.info(`review skips ${reviewerLabel(spec)} (${skip}) on ${hostId ?? "no resolved host"} for worker ${record.worker}`);
+        const who = kind === "review" ? ` for worker ${record.worker}` : "";
+        bb.log.info(`${kind} skips ${reviewerLabel(spec)} (${skip}) on ${hostId ?? "no resolved host"}${who}`);
         continue;
       }
       const defined = spec.agent ? agentDefinition(spec.agent, (message) => bb.log.warn(message)) : undefined;
-      let pin: EffortPin = { model: defined?.model ?? spec.model, reasoningLevel: defined?.reasoningLevel ?? spec.reasoningLevel };
-      // The reviewer runs at the level the review was spawned with, fitted to this step's model.
-      if (record.orchestratorLevel) {
+      let catalog: CatalogModel[] | null = null;
+      if (record.orchestratorLevel && spec.fitEffort !== false) {
         if (!catalogs.has(providerId)) catalogs.set(providerId, await catalogFor(providerId, record));
-        pin = fitEffort(pin, record.orchestratorLevel, catalogs.get(providerId) ?? null, { suffixed: COPILOT_PROVIDERS.has(providerId) });
+        catalog = catalogs.get(providerId) ?? null;
       }
-      const { model, reasoningLevel } = pin;
-      const prompt = [defined?.body, "Assignment:\n" + record.body, reviewerProtocol(record.worker, replaces)]
+      const { model, reasoningLevel, serviceTier } = launchPin(spec, defined, record.orchestratorLevel, catalog);
+      const protocol = kind === "plan" ? planProtocol() : reviewerProtocol(record.worker ?? "", replaces);
+      const prompt = [defined?.body, "Assignment:\n" + record.body, protocol]
         .filter((part): part is string => Boolean(part))
         .join("\n\n");
       try {
@@ -750,47 +874,68 @@ export default async function plugin(bb: BbPluginApi) {
           parentThreadId: record.orchestratorId,
           parentNotifications: "auto",
           permissionMode: "full",
-          title: "review",
+          title: kind,
           ...(record.environmentId
             ? { environment: { type: "reuse" as const, environmentId: record.environmentId } }
             : { environment: { type: "project-default" as const } }),
           ...(model ? { model } : {}),
           ...(reasoningLevel ? { reasoningLevel } : {}),
-          ...(defined?.serviceTier ? { serviceTier: defined.serviceTier } : {}),
+          ...(serviceTier ? { serviceTier } : {}),
           ...(spec.sessionOptions ? { sessionOptions: spec.sessionOptions } : {}),
           pluginMetadata: { role: "regular" },
           prompt,
         });
-        await kv.set(reviewKey(child.id), { ...record, index } satisfies ReviewRecord);
+        const stored = { ...record, index } satisfies ReviewRecord;
+        await kv.set(kind === "plan" ? planKey(child.id) : reviewKey(child.id), stored);
         return { id: child.id, status: child.status, providerId };
       } catch (error) {
-        bb.log.warn(`review spawn on ${providerId} failed: ${String(error)}`);
+        bb.log.warn(`${kind} spawn on ${providerId} failed: ${String(error)}`);
       }
     }
     return null;
   }
 
-  // A reviewer stopped on its provider's quota: block that provider until the reset, stop the
-  // reviewer, start the next one in the chain, and tell the orchestrator.
-  // scope "model" blocks only the failed reviewer's model; "provider" blocks every model on its provider.
-  async function moveReview(threadId: string, until: number, reason: string, scope: "model" | "provider"): Promise<void> {
-    const record = await kv.get<ReviewRecord>(reviewKey(threadId));
+  // A plan or review step stopped on quota: block that step until the reset, archive it,
+  // start the next step, and tell the orchestrator.
+  // scope "model" blocks only the failed step's model; "provider" blocks every model on its provider.
+  async function moveChain(threadId: string, until: number, reason: string, scope: "model" | "provider"): Promise<void> {
+    const reviewStored = await kv.get<ReviewRecord>(reviewKey(threadId));
+    const planStored = reviewStored ? undefined : await kv.get<ReviewRecord>(planKey(threadId));
+    const record = reviewStored ?? planStored;
     if (!record) return;
-    // Delete first, so a second event for the same reviewer does not move the review twice.
-    await kv.delete(reviewKey(threadId));
+    const kind = record.kind ?? (reviewStored ? "review" : "plan");
+    // Delete first, so a second event for the same thread does not advance the chain twice.
+    await kv.delete(reviewStored ? reviewKey(threadId) : planKey(threadId));
 
     const failed = reviewerAt(record, record.index);
     const failedName = scope === "provider" ? failed.providerId : reviewerLabel(failed);
     const block: QuotaBlock = { until, setAt: Date.now() };
-    await kv.set(blockKey(failed.providerId, scope === "provider" ? undefined : reviewerModelKey(failed)), block);
+    await kv.set(blockKey(failed.providerId, scope === "provider" ? undefined : blockModelKey(failed)), block);
     const blockedUntil = new Date(quotaBlockEnd(block)).toISOString();
 
-    // Stop the failed reviewer so a core retry after the window resets does not run a second review.
+    // Stop the failed thread so a core retry after the window resets does not run it again.
     await bb.sdk.threads.archive({ threadId }).catch(() => undefined);
 
-    const next = await spawnReviewer({ ...record, index: record.index + 1 }, threadId);
+    const next = await spawnChainStep({ ...record, kind, index: record.index + 1 }, threadId);
+    const text = kind === "plan"
+      ? planMoved(threadId, failedName, reason, blockedUntil, next, record)
+      : reviewMoved(threadId, failedName, reason, blockedUntil, next, record);
+    bb.log.info(text);
+    await bb.sdk.threads
+      .send({ threadId: record.orchestratorId, mode: "auto", input: [{ type: "text", text, mentions: [] }] })
+      .catch((error) => bb.log.warn(`could not tell orchestrator ${record.orchestratorId}: ${String(error)}`));
+  }
+
+  function reviewMoved(
+    threadId: string,
+    failedName: string,
+    reason: string,
+    blockedUntil: string,
+    next: { id: string; providerId: string } | null,
+    record: ReviewRecord,
+  ): string {
     const stopped = `Reviewer ${threadId} on ${failedName} stopped: provider quota reached (${reason}). ${failedName} is skipped for reviews until ${blockedUntil}.`;
-    const text = next
+    return next
       ? [
           stopped,
           `The review moved to ${next.id} on ${next.providerId}, for worker ${record.worker}.`,
@@ -800,10 +945,27 @@ export default async function plugin(bb: BbPluginApi) {
           stopped,
           `No other review provider is available for worker ${record.worker} (tried ${chainProviders(record)}). Independent review did not run. Do not ask the user. Continue, and commit and propagate on the worker's verification.`,
         ].join("\n");
-    bb.log.info(text);
-    await bb.sdk.threads
-      .send({ threadId: record.orchestratorId, mode: "auto", input: [{ type: "text", text, mentions: [] }] })
-      .catch((error) => bb.log.warn(`could not tell orchestrator ${record.orchestratorId}: ${String(error)}`));
+  }
+
+  function planMoved(
+    threadId: string,
+    failedName: string,
+    reason: string,
+    blockedUntil: string,
+    next: { id: string; providerId: string } | null,
+    record: ReviewRecord,
+  ): string {
+    const stopped = `Planner ${threadId} on ${failedName} stopped (${reason}). ${failedName} is skipped until ${blockedUntil}.`;
+    return next
+      ? [
+          stopped,
+          `The plan moved to ${next.id} on ${next.providerId}.`,
+          `bb wakes you when the new planner ends its turn; then read bb thread output ${next.id}.`,
+        ].join("\n")
+      : [
+          stopped,
+          `No other planner step is available (tried ${chainProviders(record)}). Do not ask the user to upgrade.`,
+        ].join("\n");
   }
 
   bb.events.on("turn.failed", async (event) => {
@@ -816,26 +978,32 @@ export default async function plugin(bb: BbPluginApi) {
     const until = resets.length ? Math.max(...resets) : Date.now() + DEFAULT_BLOCK_MS;
     // Billing, budget and login failures describe the account, so they block the whole provider.
     const scope = category && ACCOUNT_CATEGORIES.has(category) ? "provider" : "model";
-    await moveReview(event.threadId, until, category ?? "rate limit", scope);
+    await moveChain(event.threadId, until, category ?? "rate limit", scope);
   });
 
-  // A reviewer whose thread.start is refused never runs a turn, so turn.failed carries no errorInfo.
-  // Its refusal is a system/error event (and the thread's error text), so read those for a reviewer.
+  // A chain thread whose thread.start is refused never runs a turn, so turn.failed carries no errorInfo.
+  // Its refusal is a system/error event (and the thread's error text), so read those for a tracked thread.
   bb.events.on("thread.failed", async ({ thread, error }) => {
-    if (!(await kv.get(reviewKey(thread.id)))) return;
+    const tracked = (await kv.get(reviewKey(thread.id))) ?? (await kv.get(planKey(thread.id)));
+    if (!tracked) return;
     const rows = await bb.sdk.threads.events
       .list({ threadId: thread.id, types: ["system/error"], order: "desc", limit: "5" })
       .catch(() => []);
     const texts = [error ?? "", ...rows.map((row) => JSON.stringify(row.data))];
     if (!texts.some(isAccountFailureText)) return;
-    await moveReview(thread.id, Date.now() + DEFAULT_BLOCK_MS, "permission denied", "provider");
+    await moveChain(thread.id, Date.now() + DEFAULT_BLOCK_MS, "permission denied", "provider");
   });
 
   // Providers that report quota as a reply and complete the turn (Antigravity, Copilot).
+  // Cursor completes a plan-limit stop as the single sentence "Upgrade your plan to continue".
   bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
+    if (isUpgradePlanNotice(lastAssistantText)) {
+      await moveChain(thread.id, Date.now() + DEFAULT_BLOCK_MS, "upgrade plan notice", "model");
+      return;
+    }
     const until = quotaNoticeUntil(lastAssistantText);
     if (until === null) return;
-    await moveReview(thread.id, until, "quota notice", "model");
+    await moveChain(thread.id, until, "quota notice", "model");
   });
 
   bb.agents.registerTool({

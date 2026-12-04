@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { quotaNoticeUntil } from "../server";
+import { isUpgradePlanNotice, quotaNoticeUntil } from "../server";
 
 const HOUR = 60 * 60 * 1000;
 const now = Date.parse("2026-11-10T10:00:00Z");
@@ -36,5 +36,32 @@ describe("quotaNoticeUntil", () => {
     expect(quotaNoticeUntil("Fixed the parser and ran the tests.", now)).toBeNull();
     expect(quotaNoticeUntil("", now)).toBeNull();
     expect(quotaNoticeUntil(null, now)).toBeNull();
+  });
+});
+
+describe("isUpgradePlanNotice", () => {
+  test("the whole reply is the upgrade sentence, including trimmed whitespace and a trailing period", () => {
+    expect(isUpgradePlanNotice("Upgrade your plan to continue")).toBe(true);
+    expect(isUpgradePlanNotice("  Upgrade your plan to continue  ")).toBe(true);
+    expect(isUpgradePlanNotice("upgrade your plan to continue.")).toBe(true);
+    expect(quotaNoticeUntil("Upgrade your plan to continue", now)).toBeNull();
+  });
+
+  test("a longer reply that contains the sentence is not the notice", () => {
+    const long = `Upgrade your plan to continue. ${"The rest of the reply stays. ".repeat(20)}`;
+    expect(long.length).toBeGreaterThan(400);
+    expect(isUpgradePlanNotice(long)).toBe(false);
+    expect(isUpgradePlanNotice("Upgrade your plan to continue, then retry the request.")).toBe(false);
+  });
+
+  test("a CLEAN report that mentions the sentence is not the notice", () => {
+    const review = `CLEAN\n\nUpgrade your plan to continue is not a finding. ${"No findings. ".repeat(20)}`;
+    expect(isUpgradePlanNotice(review)).toBe(false);
+  });
+
+  test("ordinary text, empty replies, and null are not the notice", () => {
+    expect(isUpgradePlanNotice("Fixed the parser and ran the tests.")).toBe(false);
+    expect(isUpgradePlanNotice("")).toBe(false);
+    expect(isUpgradePlanNotice(null)).toBe(false);
   });
 });
