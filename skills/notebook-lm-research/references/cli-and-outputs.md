@@ -135,10 +135,10 @@ Download `--format` is `json` (default), `markdown`, or `html`. The same file se
 
 ```bash
 notebooklm generate mind-map -n <id> --kind interactive --json
-notebooklm download mind-map -a <task_id> -n <id> <path>.json
+notebooklm download mind-map -a <note_id> -n <id> <path>.json
 ```
 
-`--kind` is `interactive` or `note-backed`. The CLI waits and returns JSON. Do not run `artifact wait`.
+`--kind` is `interactive` or `note-backed`. The command blocks and returns JSON. Do not run `artifact wait`. `--json` is `mind_map`, `note_id`, and `kind` (`_output_mind_map_result` in `src/notebooklm/cli/generate_cmd.py`). There is no `task_id`. Read `note_id` and pass it to `-a`. For `--kind interactive` that value is the studio artifact id; for `--kind note-backed` it is the note id. `download_mind_map` matches `-a` against either (`src/notebooklm/_web/artifact/downloads.py`).
 
 ## Data table
 

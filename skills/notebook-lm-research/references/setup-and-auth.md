@@ -18,7 +18,9 @@ or:
 pipx install "notebooklm-py[browser]"
 ```
 
-The first `notebooklm login` downloads Chromium. Library-only, with no CLI, is `pip install notebooklm-py` inside a venv whose Python is >= 3.10.
+`pip install notebooklm-py` in a >=3.10 venv installs the library and the `notebooklm` CLI (`[project.scripts]` in `pyproject.toml`). It omits the `[browser]` Playwright extra. Use it with existing cookies, `NOTEBOOKLM_AUTH_JSON`, or `--storage`.
+
+With the `[browser]` extra installed, the first `notebooklm login` on the default `--browser chromium` installs Chromium itself when the binary is missing: `ensure_chromium_installed` in `src/notebooklm/cli/services/playwright_login.py` runs `python -m playwright install chromium`. Do not run that first. If the auto-install fails, the CLI prints that command. Without the extra, login stops before that step and tells the user to install `"notebooklm-py[browser]"` and then `playwright install chromium`.
 
 ## Preflight
 
