@@ -22,10 +22,10 @@
       "enabled": true
     },
     {
-      "id": "archived-toggle",
-      "source": "git:https://github.com/brzvsk/bb-plugins.git@semver:archived-toggle/:^0.1.0",
+      "id": "archived-threads-toggle",
+      "source": "https://github.com/bogxxx/bb-setup.git",
       "enabled": true,
-      "subdirectory": "plugins/archived-toggle"
+      "subdirectory": "plugins/bb-plugin-archived-threads-toggle"
     },
     {
       "id": "auto-update",
