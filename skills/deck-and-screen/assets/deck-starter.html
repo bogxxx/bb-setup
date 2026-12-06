@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deck starter</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --surface: #ffffff;
+    --ink: #1a1c1f;
+    --muted: #4a5160;
+    --accent: #1f4b7a;
+    --font-display: "Segoe UI", system-ui, sans-serif;
+    --font-body: "Segoe UI", system-ui, sans-serif;
+    --font-mono: ui-monospace, "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, monospace;
+    --radius: 8px;
+    --duration: 220ms;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #d8dbe2;
+  }
+
+  .viewport {
+    width: 100vw;
+    height: 100dvh;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    place-content: center;
+  }
+
+  .stage {
+    width: 1280px;
+    height: 720px;
+    position: relative;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-body);
+    transform-origin: center center;
+  }
+
+  .slide {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    padding: 56px 64px 56px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity var(--duration) ease, visibility 0s linear var(--duration);
+  }
+
+  .slide.is-active {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    z-index: 1;
+    transition: opacity var(--duration) ease;
+  }
+
+  .slide-copy {
+    max-width: 960px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .kicker {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 16px;
+    line-height: 1.4;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 64px;
+    line-height: 1.05;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .slide[data-slide="2"] h1 {
+    font-size: 40px;
+    line-height: 1.15;
+  }
+
+  .slide p {
+    margin: 0;
+    font-size: 24px;
+    line-height: 1.35;
+  }
+
+  .entrance.is-in {
+    animation: entrance var(--duration) ease both;
+  }
+
+  @keyframes entrance {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  .slide-notes { display: none; }
+
+  .hud {
+    position: absolute;
+    z-index: 2;
+    left: 64px;
+    bottom: 8px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .hud button {
+    font-family: var(--font-body);
+    font-size: 18px;
+    line-height: 1;
+    color: var(--ink);
+    background: var(--surface);
+    border: 2px solid var(--accent);
+    border-radius: var(--radius);
+    padding: 6px 12px;
+    min-height: 32px;
+  }
+
+  .hud button:hover { background: #eef0f4; }
+
+  .hud button:active { background: #e1e4ea; }
+
+  .hud button:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .hud button:disabled {
+    color: #5c6570;
+    border-color: #5c6570;
+    background: var(--surface);
+  }
+
+  .pos {
+    font-family: var(--font-mono);
+    font-size: 18px;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+    min-width: 4ch;
+  }
+
+  .live {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .notes-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 96px;
+    width: min(320px, 32vw);
+    max-width: 100vw;
+    margin: 0;
+    padding: 24px;
+    overflow: auto;
+    background: var(--surface);
+    color: var(--ink);
+    border-left: 4px solid var(--accent);
+    z-index: 4;
+    font-family: var(--font-body);
+    font-size: 18px;
+    line-height: 1.4;
+  }
+
+  .notes-drawer[hidden] { display: none; }
+
+  .notes-label {
+    margin: 0 0 12px;
+    font-family: var(--font-mono);
+    font-size: 16px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink);
+  }
+
+  #notes-text { margin: 0; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .slide,
+    .slide.is-active,
+    .entrance,
+    .entrance.is-in,
+    .hud button {
+      transition: none;
+      animation: none;
+      transform: none;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="viewport">
+  <main class="stage" id="stage">
+    <section class="slide is-active" data-slide="1" aria-roledescription="slide" aria-label="Slide 1 of 2" aria-hidden="false">
+      <div class="slide-copy">
+        <p class="kicker">Placeholder</p>
+        <h1 class="entrance">Title placeholder</h1>
+        <p class="entrance">Replace this sentence with the single idea for the talk.</p>
+      </div>
+      <aside class="slide-notes" hidden>Open with the audience and the outcome. Keep the slide to one claim.</aside>
+    </section>
+    <section class="slide" data-slide="2" aria-roledescription="slide" aria-label="Slide 2 of 2" aria-hidden="true" inert>
+      <div class="slide-copy">
+        <h1 class="entrance">Content placeholder</h1>
+        <p class="entrance">Replace this with the supporting point. Stay inside the frame.</p>
+      </div>
+      <aside class="slide-notes" hidden>Explain the point in speech. Do not add a second idea to the slide.</aside>
+    </section>
+    <nav class="hud" aria-label="Slide controls">
+      <button type="button" id="prev">Prev</button>
+      <button type="button" id="next">Next</button>
+      <span class="pos" id="pos">1 / 2</span>
+      <button type="button" id="notes-toggle" aria-pressed="false" aria-controls="notes-drawer">Notes</button>
+    </nav>
+  </main>
+</div>
+<div id="live" class="live" aria-live="polite" aria-atomic="true"></div>
+<aside id="notes-drawer" class="notes-drawer" role="region" aria-label="Speaker notes" hidden>
+  <p class="notes-label">Speaker notes</p>
+  <p id="notes-text"></p>
+</aside>
+<script>
+(function () {
+  "use strict";
+
+  var stage = document.getElementById("stage");
+  var slides = Array.prototype.slice.call(document.querySelectorAll(".slide"));
+  var total = slides.length;
+  var live = document.getElementById("live");
+  var pos = document.getElementById("pos");
+  var prevBtn = document.getElementById("prev");
+  var nextBtn = document.getElementById("next");
+  var notesToggle = document.getElementById("notes-toggle");
+  var drawer = document.getElementById("notes-drawer");
+  var notesText = document.getElementById("notes-text");
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  var index = 0;
+  var notesOpen = false;
+
+  function fit() {
+    var scale = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+    stage.style.transformOrigin = "center center";
+    stage.style.transform = "scale(" + scale + ")";
+  }
+
+  function hashIndex() {
+    var match = /^#slide-(\d+)$/.exec(window.location.hash);
+    if (!match) return 0;
+    var n = parseInt(match[1], 10);
+    if (n < 1 || n > total) return 0;
+    return n - 1;
+  }
+
+  function notesFor(i) {
+    var aside = slides[i].querySelector(".slide-notes");
+    return aside ? aside.textContent.replace(/^\s+|\s+$/g, "") : "";
+  }
+
+  function playEntrance() {
+    if (reduceMotion.matches) return;
+    var nodes = slides[index].querySelectorAll(".entrance");
+    for (var i = 0; i < nodes.length; i++) {
+      nodes[i].classList.remove("is-in");
+      void nodes[i].offsetWidth;
+      nodes[i].classList.add("is-in");
+    }
+  }
+
+  function paint(announce) {
+    for (var i = 0; i < slides.length; i++) {
+      var on = i === index;
+      var label = "Slide " + (i + 1) + " of " + total;
+      slides[i].classList.toggle("is-active", on);
+      slides[i].setAttribute("data-slide", String(i + 1));
+      slides[i].setAttribute("aria-roledescription", "slide");
+      slides[i].setAttribute("aria-label", label);
+      slides[i].setAttribute("aria-hidden", on ? "false" : "true");
+      if (on) slides[i].removeAttribute("inert");
+      else slides[i].setAttribute("inert", "");
+    }
+    pos.textContent = (index + 1) + " / " + total;
+    prevBtn.disabled = index === 0;
+    nextBtn.disabled = index === total - 1;
+    notesText.textContent = notesFor(index);
+    playEntrance();
+    if (announce) live.textContent = slides[index].getAttribute("aria-label");
+  }
+
+  function writeHash() {
+    history.replaceState(null, "", "#slide-" + (index + 1));
+  }
+
+  function show(nextIndex) {
+    if (nextIndex < 0 || nextIndex >= total || nextIndex === index) return;
+    index = nextIndex;
+    paint(true);
+    writeHash();
+  }
+
+  function toggleNotes() {
+    notesOpen = !notesOpen;
+    notesToggle.setAttribute("aria-pressed", notesOpen ? "true" : "false");
+    drawer.hidden = !notesOpen;
+    if (notesOpen) notesText.textContent = notesFor(index);
+    var label = slides[index].getAttribute("aria-label");
+    live.textContent = (notesOpen ? "Speaker notes open. " : "Speaker notes closed. ") + label;
+  }
+
+  prevBtn.addEventListener("click", function () { show(index - 1); });
+  nextBtn.addEventListener("click", function () { show(index + 1); });
+  notesToggle.addEventListener("click", toggleNotes);
+
+  window.addEventListener("keydown", function (event) {
+    var target = event.target;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    var code = event.code;
+    if (code === "ArrowRight" || code === "ArrowDown" || code === "PageDown" || (code === "Space" && !event.shiftKey)) {
+      event.preventDefault();
+      show(index + 1);
+      return;
+    }
+    if (code === "ArrowLeft" || code === "ArrowUp" || code === "PageUp" || (code === "Space" && event.shiftKey)) {
+      event.preventDefault();
+      show(index - 1);
+      return;
+    }
+    if (code === "Home") {
+      event.preventDefault();
+      show(0);
+      return;
+    }
+    if (code === "End") {
+      event.preventDefault();
+      show(total - 1);
+      return;
+    }
+    if (code === "KeyN") {
+      event.preventDefault();
+      toggleNotes();
+    }
+  });
+
+  window.addEventListener("hashchange", function () {
+    var nextIndex = hashIndex();
+    if (nextIndex === index) return;
+    index = nextIndex;
+    paint(true);
+  });
+
+  window.addEventListener("resize", fit);
+  window.addEventListener("load", fit);
+
+  fit();
+  index = hashIndex();
+  paint(true);
+  writeHash();
+})();
+</script>
+</body>
+</html>
