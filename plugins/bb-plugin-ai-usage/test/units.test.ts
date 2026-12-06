@@ -12,6 +12,15 @@ import { autoInstallable, installRefusal, phaseOf, type HostFacts } from "../src
 import { NoTeamError, teamSource, type SourceMachine } from "../src/team-source";
 import type { Probe } from "../src/contract";
 import { atLeast } from "../src/version";
+import { usdExact } from "../src/format";
+
+describe("usdExact", () => {
+  test("keeps cents and groups thousands", () => {
+    expect(usdExact(91.68)).toBe("$91.68");
+    expect(usdExact(1083.9958)).toBe("$1,084.00");
+    expect(usdExact(70)).toBe("$70.00");
+  });
+});
 
 describe("cleanEnv", () => {
   const env = {

@@ -8,9 +8,10 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import demoTeam from "../demo/team.json" with { type: "json" };
-import { fillMatrixFromBurn } from "../src/burn-matrix";
+import { cursorUsageByHost, fillMatrixFromBurn } from "../src/burn-matrix";
+import { cardWindows, offlineSuffix } from "../src/format";
 import { machineInMatrix, mergeMeasured } from "../src/local-providers";
-import { readReport, type Report, type TeamAccount } from "../src/report";
+import { readReport, type Quota, type Report, type TeamAccount, type Usage, type Window } from "../src/report";
 import { readTaken } from "../src/take";
 
 const require = createRequire(import.meta.url);
@@ -100,7 +101,7 @@ describe("burn fill", () => {
     }
   });
 
-  test("a counted cursor row does not fill the matrix", () => {
+  test("a counted cursor row fills the matrix and a pending row does not", () => {
     const dir = dataFolder(
       [[predator.id, predator.name]],
       [
@@ -121,7 +122,33 @@ describe("burn fill", () => {
       const report = fresh();
       machineInMatrix(report, predator.name, "leo", predator.id);
       fillMatrixFromBurn(report, dir, NOW, [predator]);
-      expect(report.team.matrix.columns.some((c) => c.provider === "cursor")).toBe(false);
+      const row = report.team.matrix.rows.find((r) => r.device_id === predator.id)!;
+      expect(row.cells[columnOf(report, "cursor")]!.usage["7d"]).toBe(150);
+      expect(row.cells[columnOf(report, "cursor")]!.usage["7d"]).not.toBe(9_000_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a Cursor thread with billed calls counts only their tokens, not its stored-text estimate", () => {
+    const dir = dataFolder(
+      [[predator.id, predator.name]],
+      [["t1", "acp-cursor", predator.id]],
+      [],
+      [
+        {
+          threadId: "t1",
+          record: { kind: "billed", at: TODAY, eventId: "evt-1", conversationId: "conv-1", model: "grok-4.7", tokens: { input: 1000, output: 200, cacheRead: 300, cacheWrite: 0, reasoning: 0 }, usd: 1, chargedCents: 100 },
+        },
+        { threadId: "t1", record: { kind: "counted", at: TODAY, input: 9000, output: 9, cacheRead: 0, cacheWrite: 0, reasoning: 0 } },
+      ],
+    );
+    try {
+      const report = fresh();
+      machineInMatrix(report, predator.name, "leo", predator.id);
+      fillMatrixFromBurn(report, dir, NOW, [predator]);
+      const row = report.team.matrix.rows.find((r) => r.device_id === predator.id)!;
+      expect(row.cells[columnOf(report, "cursor")]!.usage["7d"]).toBe(1500);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -191,6 +218,87 @@ describe("burn fill", () => {
   });
 });
 
+describe("cursor conversations by host", () => {
+  test("acp-cursor identities join to their host, including a host that is not connected", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "ai-usage-cursor-host-"));
+    const bb = new DatabaseSync(path.join(dir, "bb.db"));
+    bb.exec(`
+      CREATE TABLE hosts (id TEXT PRIMARY KEY, name TEXT);
+      CREATE TABLE environments (id TEXT PRIMARY KEY, host_id TEXT);
+      CREATE TABLE threads (id TEXT PRIMARY KEY, provider_id TEXT, environment_id TEXT);
+      CREATE TABLE events (thread_id TEXT, type TEXT, provider_thread_id TEXT);`);
+    const host = bb.prepare("INSERT INTO hosts VALUES (?, ?)");
+    host.run("host_predator", "predator");
+    host.run("host_mac", "MacBook");
+    const env = bb.prepare("INSERT INTO environments VALUES (?, ?)");
+    env.run("env-predator", "host_predator");
+    env.run("env-mac", "host_mac");
+    const thread = bb.prepare("INSERT INTO threads VALUES (?, ?, ?)");
+    thread.run("t-pred", "acp-cursor", "env-predator");
+    thread.run("t-mac", "acp-cursor", "env-mac");
+    thread.run("t-claude", "claude-code", "env-predator");
+    thread.run("t-sand", "acp-cursor", "env-predator");
+    const event = bb.prepare("INSERT INTO events VALUES (?, ?, ?)");
+    event.run("t-pred", "thread/identity", "conv-pred-a");
+    event.run("t-pred", "thread/identity", "conv-pred-b");
+    event.run("t-mac", "thread/identity", "conv-mac");
+    event.run("t-claude", "thread/identity", "conv-claude");
+    event.run("t-sand", "thread/identity", "sand-subagent-child");
+    bb.close();
+    const usage = (n: number): Usage => ({ today: n, "7d": n + 1, "30d": n + 2, "90d": n + 3 });
+    try {
+      const { byHost, hostNames } = cursorUsageByHost(dir, {
+        "conv-pred-a": usage(10),
+        "conv-pred-b": usage(1),
+        "conv-mac": usage(7),
+        "sand-subagent-child": usage(100),
+        "11111111-1111-1111-1111-111111111111": usage(50),
+        "conv-claude": usage(9),
+      });
+      expect(byHost.get("host_predator")).toEqual({ today: 11, "7d": 13, "30d": 15, "90d": 17 });
+      expect(byHost.get("host_mac")).toEqual(usage(7));
+      expect(byHost.size).toBe(2);
+      expect(hostNames).toContainEqual({ id: "host_predator", name: "predator" });
+      expect(hostNames).toContainEqual({ id: "host_mac", name: "MacBook" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("two machines with one host name", () => {
+  test("a destroyed MacBook does not take the live MacBook row", () => {
+    const live = "host_uag4zaytft";
+    const destroyed = "host_dbbvr4jxx9";
+    const dir = dataFolder(
+      [
+        [live, "MacBook"],
+        [destroyed, "MacBook"],
+      ],
+      [
+        ["t-live", "acp-cursor", live],
+        ["t-dead", "acp-cursor", destroyed],
+      ],
+      [
+        ["t-live", 10],
+        ["t-dead", 20],
+      ],
+    );
+    try {
+      const report = fresh();
+      machineInMatrix(report, "MacBook", "bohdan", live);
+      fillMatrixFromBurn(report, dir, NOW, [
+        { id: live, name: "MacBook" },
+        { id: destroyed, name: "MacBook" },
+      ]);
+      expect(report.team.matrix.rows.filter((row) => row.device_id === live)).toHaveLength(1);
+      expect(report.team.matrix.rows.filter((row) => row.device_id === destroyed)).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("snapshot merge", () => {
   const reading = {
     hostName: "AM-J630L261YG",
@@ -210,6 +318,32 @@ describe("snapshot merge", () => {
     expect(device.age_seconds).toBeGreaterThan(3 * 3600 - 5);
     const accounts = report.team.providers.find((p) => p.provider === "claude")!.accounts.filter((a) => a.name === "snapshot-login@am");
     expect(accounts.length).toBe(1);
+  });
+
+  test("a stale snapshot marks a newer device old so the card names that machine", () => {
+    const report = readReport(structuredClone(demoTeam));
+    const device = report.team.devices.find((d) => d.name === "mira@mira-mbp")!;
+    const newer = Date.parse("2026-11-04T12:00:00.000Z");
+    device.collected_at = new Date(newer).toISOString();
+    device.old = false;
+    device.age_seconds = 1;
+    device.note = "mira";
+    const at = newer - 5_000;
+    mergeMeasured(
+      report,
+      {
+        hostName: "mira-mbp",
+        user: "snapshot-user",
+        providers: [{ provider: "claude", name: "snapshot-login@mira", plan: "Max", windows: [{ name: "7d", percentUsed: 40, resetsAt: null }] }],
+      },
+      { measuredAt: at },
+    );
+    expect(device.old).toBe(true);
+    expect(device.collected_at).toBe(new Date(newer).toISOString());
+    expect(device.age_seconds).toBe(1);
+    expect(device.note).toBe("mira");
+    const quota: Quota = { observed_at: new Date(at).toISOString(), age_seconds: 5, stale: true, device: device.name, windows: [] };
+    expect(offlineSuffix(report, quota)).toBe(" · mira-mbp offline");
   });
 
   test("a live reading is not marked old", () => {
@@ -306,5 +440,205 @@ describe("the freshest reading wins", () => {
     expect(percent(forward)).toBe(30);
     expect(percent(backward)).toBe(30);
     expect(login(backward).quota!.observed_at).toBe(new Date(newer).toISOString());
+  });
+});
+
+describe("a claude cache merges into the one account", () => {
+  const HOUR = 3_600_000;
+  const FUTURE = "2026-11-11T12:00:00Z";
+  const PAST = "2026-11-04T09:00:00Z";
+  const ago = (ms: number) => new Date(NOW - ms).toISOString();
+  const claudeCards = (report: Report) =>
+    report.team.providers.find((p) => p.provider === "claude")!.accounts.filter((a) => a.name.includes("krechko.bogdan") || a.label.includes("krechko.bogdan"));
+  const forecast = () => ({ percent: 12, elapsed: 0.5, runs_out_at: "2026-11-04T18:00:00Z", basis: "recent", pace: 1, stopped: false });
+  const aiWindow = (name: string, percent: number, resetsAt: string, main: boolean): Window => ({
+    name,
+    percent,
+    resets_at: resetsAt,
+    minutes: name === "5h" ? 300 : 10080,
+    main,
+    limits: true,
+    stale: true,
+    reset: resetsAt === PAST,
+    unread: null,
+    state: "ok",
+    forecast: name === "5h" ? forecast() : null,
+  });
+  const seed = (report: Report, observedAt: string): TeamAccount => {
+    const account: TeamAccount = {
+      label: "krechko.bogdan@gmail.com",
+      name: "krechko.bogdan",
+      alias: null,
+      subscription: true,
+      current: true,
+      devices: ["ai-usage-host"],
+      plan: "max 5x",
+      state: "ok",
+      quota: {
+        observed_at: observedAt,
+        age_seconds: 23 * 3600,
+        stale: true,
+        device: "ai-usage-host",
+        windows: [aiWindow("5h", 100, PAST, false), aiWindow("7d", 16, FUTURE, true)],
+      },
+      sessions: 42,
+      usage: { today: 1, "7d": 2, "30d": 3, "90d": 4 },
+      burn: { today: 5, "7d": 6, "30d": 7, "90d": 8 },
+      users: 1,
+      busiest: null,
+      last_active_at: null,
+      no_reading: null,
+      extra_usage: { status: "allowed", observed_at: "2026-11-01T00:00:00Z" },
+    };
+    report.team.providers.find((p) => p.provider === "claude")!.accounts.push(account);
+    return account;
+  };
+  const cache = (hostName: string, observedAt: string, seven: number, session = seven) => ({
+    hostName,
+    user: "cache-user",
+    providers: [
+      {
+        provider: "claude",
+        name: "krechko.bogdan@gmail.com",
+        plan: "max 5x" as string | null,
+        observedAt,
+        windows: [
+          { name: "5h", percentUsed: session, resetsAt: FUTURE },
+          { name: "7d Fable", percentUsed: 3, resetsAt: FUTURE },
+          { name: "7d", percentUsed: seven, resetsAt: FUTURE },
+        ],
+      },
+    ],
+  });
+
+  afterEach(() => setSystemTime());
+
+  test("a fresher peer updates the stale ai-usage card and does not add a second one", () => {
+    setSystemTime(new Date(NOW));
+    const report = readReport(structuredClone(demoTeam));
+    const account = seed(report, ago(23 * HOUR));
+    mergeMeasured(report, cache("peer-host", ago(2 * 60_000), 22, 11));
+    expect(claudeCards(report)).toEqual([account]);
+    expect(account.name).toBe("krechko.bogdan");
+    expect(account.label).toBe("krechko.bogdan@gmail.com");
+    expect(account.sessions).toBe(42);
+    expect(account.usage).toEqual({ today: 1, "7d": 2, "30d": 3, "90d": 4 });
+    expect(account.burn).toEqual({ today: 5, "7d": 6, "30d": 7, "90d": 8 });
+    expect(account.extra_usage).toEqual({ status: "allowed", observed_at: "2026-11-01T00:00:00Z" });
+    expect(account.quota!.stale).toBe(false);
+    expect(account.quota!.device).toBe("peer-host");
+    expect(account.quota!.observed_at).toBe(ago(2 * 60_000));
+    expect(account.quota!.age_seconds).toBe(120);
+    expect(cardWindows("claude", account).map((w) => [w.name, w.percent])).toEqual([
+      ["5h", 11],
+      ["7d", 22],
+      ["7d Fable", 3],
+    ]);
+    expect(account.devices).toEqual(expect.arrayContaining(["ai-usage-host", "peer-host"]));
+  });
+
+  test("a stale local cache does not overwrite a fresher peer or mark that machine offline", () => {
+    setSystemTime(new Date(NOW));
+    const report = readReport(structuredClone(demoTeam));
+    mergeMeasured(report, cache("peer-host", ago(2 * 60_000), 22, 11));
+    mergeMeasured(report, cache("this-host", ago(23 * HOUR), 90, 99));
+    const cards = claudeCards(report);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.quota!.stale).toBe(false);
+    expect(cards[0]!.quota!.observed_at).toBe(ago(2 * 60_000));
+    expect(cards[0]!.quota!.device).toBe("peer-host");
+    expect(cardWindows("claude", cards[0]!).map((w) => w.percent)).toEqual([11, 22, 3]);
+    const machine = report.team.devices.find((d) => d.name === "this-host")!;
+    expect(machine.old).toBe(false);
+    expect(machine.note).toBe("cache-user");
+  });
+
+  test("the same stale timestamp leaves the ai-usage card, including a session that has reset", () => {
+    setSystemTime(new Date(NOW));
+    const report = readReport(structuredClone(demoTeam));
+    const observedAt = ago(23 * HOUR);
+    const account = seed(report, observedAt);
+    const before = structuredClone(account.quota);
+    mergeMeasured(report, {
+      hostName: "cache-host",
+      user: "cache-user",
+      providers: [
+        {
+          provider: "claude",
+          name: "krechko.bogdan@gmail.com",
+          plan: "max 5x",
+          observedAt,
+          windows: [
+            { name: "5h", percentUsed: 4, resetsAt: PAST },
+            { name: "7d", percentUsed: 80, resetsAt: FUTURE },
+          ],
+        },
+      ],
+    });
+    expect(claudeCards(report)).toEqual([account]);
+    expect(account.quota).toEqual(before);
+    expect(account.quota!.windows.map((w) => [w.name, w.reset, w.forecast === null ? null : w.forecast.basis])).toEqual([
+      ["5h", true, "recent"],
+      ["7d", false, null],
+    ]);
+    expect(account.sessions).toBe(42);
+  });
+
+  test("the newer of two stale readings wins, and an offline snapshot cannot look newer than when it was taken", () => {
+    setSystemTime(new Date(NOW));
+    const older = ago(23 * HOUR);
+    const newer = ago(2 * HOUR);
+    const reading = (hostName: string, observedAt: string, percent: number) => ({
+      hostName,
+      user: "cache-user",
+      providers: [
+        {
+          provider: "claude",
+          name: "krechko.bogdan@gmail.com",
+          plan: "max 5x" as string | null,
+          observedAt,
+          windows: [
+            { name: "5h", percentUsed: percent, resetsAt: PAST },
+            { name: "7d", percentUsed: percent, resetsAt: FUTURE },
+          ],
+        },
+      ],
+    });
+    const forward = readReport(structuredClone(demoTeam));
+    mergeMeasured(forward, reading("old-peer", older, 80));
+    mergeMeasured(forward, reading("new-peer", newer, 20));
+    const backward = readReport(structuredClone(demoTeam));
+    mergeMeasured(backward, reading("new-peer", newer, 20));
+    mergeMeasured(backward, reading("old-peer", older, 80));
+    for (const report of [forward, backward]) {
+      const cards = claudeCards(report);
+      expect(cards).toHaveLength(1);
+      expect(cards[0]!.quota!.stale).toBe(true);
+      expect(cards[0]!.quota!.observed_at).toBe(newer);
+      expect(cards[0]!.quota!.age_seconds).toBe(2 * 3600);
+      expect(cards[0]!.quota!.device).toBe("new-peer");
+      expect(cards[0]!.quota!.windows.map((w) => [w.name, w.percent])).toEqual([["7d", 20]]);
+      expect(report.team.devices.find((d) => d.name === "new-peer")!.old).toBe(false);
+    }
+
+    const clamped = readReport(structuredClone(demoTeam));
+    mergeMeasured(clamped, reading("new-peer", newer, 20));
+    mergeMeasured(clamped, reading("off-host", ago(30 * 60_000), 70), { measuredAt: NOW - 23 * HOUR });
+    const kept = claudeCards(clamped);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]!.quota!.observed_at).toBe(newer);
+    expect(kept[0]!.quota!.windows[0]!.percent).toBe(20);
+    expect(clamped.team.devices.find((d) => d.name === "off-host")!.old).toBe(true);
+
+    const taken = readReport(structuredClone(demoTeam));
+    mergeMeasured(taken, reading("off-host", newer, 15), { measuredAt: NOW - 30 * 60_000 });
+    const off = claudeCards(taken)[0]!;
+    expect(off.quota!.observed_at).toBe(newer);
+    expect(off.quota!.stale).toBe(true);
+    expect(taken.team.devices.find((d) => d.name === "off-host")!.old).toBe(true);
+
+    const bounded = readReport(structuredClone(demoTeam));
+    mergeMeasured(bounded, reading("off-host", ago(30 * 60_000), 15), { measuredAt: NOW - 23 * HOUR });
+    expect(claudeCards(bounded)[0]!.quota!.observed_at).toBe(older);
   });
 });

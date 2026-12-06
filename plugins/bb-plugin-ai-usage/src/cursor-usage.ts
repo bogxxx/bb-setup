@@ -1,9 +1,26 @@
 // Cursor's matrix cells. The stable prefix is fresh input once, then a cache
-// read on every later turn. Burn's counted text is not added on top.
+// read on every later turn. Composer usage is added on top of Burn's count.
 import type { MatrixCell, MatrixColumn, Report, Usage } from "./report.js";
 
 const DAY_MS = 86_400_000;
 const PERIODS = ["today", "7d", "30d", "90d"] as const;
+export type CursorPeriod = (typeof PERIODS)[number];
+
+/** Periods whose start the scan actually reached. A finished scan covers every window. */
+export function coveredCursorPeriods(oldest: number | null, complete: boolean, now: number): CursorPeriod[] {
+  if (complete) return [...PERIODS];
+  if (oldest === null) return [];
+  const starts = periodStartMs(now);
+  return PERIODS.filter((period) => oldest <= starts[period]);
+}
+
+/** A saved per-host split is only reused on the UTC day it was read, and only when that read finished. */
+export function reusableCursorSplit(cached: { at?: number; complete?: boolean } | null | undefined, cursorAt: number): boolean {
+  if (cached == null || cached.complete !== true) return false;
+  const at = cached.at;
+  if (typeof at !== "number" || !Number.isFinite(at) || at <= 0 || !Number.isFinite(cursorAt) || cursorAt <= 0) return false;
+  return new Date(at).toISOString().slice(0, 10) === new Date(cursorAt).toISOString().slice(0, 10);
+}
 const STABLE = ["system_prompt", "tools", "rules", "skills", "mcp", "subagents"] as const;
 
 export interface ComposerHeader {
@@ -87,6 +104,13 @@ function windowOf(now: number): { today: string; starts: Record<"7d" | "30d" | "
   return { today, starts: { "7d": start(7), "30d": start(30), "90d": start(90) } };
 }
 
+/** Epoch milliseconds at the start of each matrix window, on the same UTC days as `windowOf`. */
+export function periodStartMs(now: number): Record<"today" | "7d" | "30d" | "90d", number> {
+  const windows = windowOf(now);
+  const ms = (day: string) => Date.parse(`${day}T00:00:00Z`);
+  return { today: ms(windows.today), "7d": ms(windows.starts["7d"]), "30d": ms(windows.starts["30d"]), "90d": ms(windows.starts["90d"]) };
+}
+
 /** Adds `tokens` to the windows that contain `at`. No timestamp counts in every window. */
 function addAt(usage: Usage, now: { today: string; starts: Record<"7d" | "30d" | "90d", string> }, at: number | null, tokens: number): void {
   if (tokens === 0) return;
@@ -154,38 +178,127 @@ function cursorColumn(): MatrixColumn {
   };
 }
 
+function sumUsage(list: Usage[]): Usage {
+  const out = emptyUsage();
+  for (const usage of list) {
+    out.today += usage.today;
+    out["7d"] += usage["7d"];
+    out["30d"] += usage["30d"];
+    out["90d"] += usage["90d"];
+  }
+  return out;
+}
+
+function shownUsage(cell: MatrixCell | undefined): Usage {
+  return cell === undefined ? emptyUsage() : (cell.burn ?? cell.usage);
+}
+
+function addUsage(into: Usage, extra: Usage): void {
+  for (const period of PERIODS) into[period] += extra[period];
+}
+
 /**
- * Writes composer usage into one machine's Cursor cell, replacing whatever
- * Burn had counted there. Other cells on the row stay as they are.
+ * Writes one Cursor account's API totals into the Cursor column.
+ * Every Cursor cell is cleared first, so a text estimate or a second machine cannot add to it.
+ * When `byHost` names a machine's own billed tokens, that cell gets a copy, and whatever the
+ * account total still has left is added once, on the machine that supplied the aggregate.
+ * An omitted or empty map keeps the whole total on that one machine.
  */
-export function applyCursorUsage(report: Report, deviceId: string, usage: Usage): void {
+export function setCursorAccountUsage(
+  report: Report,
+  deviceId: string,
+  usage: Usage,
+  byHost?: ReadonlyMap<string, Usage>,
+  covered?: ReadonlySet<CursorPeriod>,
+): void {
   const columns = report.team.matrix.columns;
   let index = columns.findIndex((column) => column.provider === "cursor");
   if (index === -1) {
     columns.push(cursorColumn());
     index = columns.length - 1;
-    for (const row of report.team.matrix.rows) row.cells.push(blankCell());
+    for (const item of report.team.matrix.rows) item.cells.push(blankCell());
   }
+  const column = columns[index];
+  if (column === undefined) return;
+  const clearShare = { today: null, "7d": null, "30d": null, "90d": null };
+  const split = byHost !== undefined && byHost.size > 0;
+  // An omitted set means every window. A set from a short scan leaves the windows it never reached at zero.
+  const active: readonly CursorPeriod[] = !split || covered === undefined ? PERIODS : PERIODS.filter((period) => covered.has(period));
+  const attributed = emptyUsage();
+  for (const row of report.team.matrix.rows) {
+    while (row.cells.length <= index) row.cells.push(blankCell());
+    const cell = row.cells[index];
+    if (cell === undefined) continue;
+    const own = emptyUsage();
+    if (split) {
+      const fromHost = byHost.get(row.device_id);
+      for (const period of active) own[period] = fromHost?.[period] ?? 0;
+    } else if (row.device_id === deviceId) {
+      for (const period of PERIODS) own[period] = usage[period];
+    }
+    cell.usage = own;
+    cell.burn = null;
+    cell.burn_share = null;
+    cell.share = { ...clearShare };
+    if (split) addUsage(attributed, own);
+  }
+  if (split) {
+    const remainder = emptyUsage();
+    for (const period of active) remainder[period] = Math.max(0, usage[period] - attributed[period]);
+    for (const row of report.team.matrix.rows) {
+      if (row.device_id !== deviceId) continue;
+      const cell = row.cells[index];
+      if (cell === undefined) continue;
+      addUsage(cell.usage, remainder);
+      break;
+    }
+  }
+  for (const row of report.team.matrix.rows) {
+    row.usage = sumUsage(row.cells.map((item) => shownUsage(item)));
+    row.burn = null;
+    row.burn_share = null;
+  }
+  column.usage = sumUsage(report.team.matrix.rows.map((row) => shownUsage(row.cells[index])));
+  column.burn = null;
+}
+
+function countedUsage(usage: Usage): boolean {
+  return PERIODS.some((period) => usage[period] !== 0);
+}
+
+/**
+ * Adds composer usage onto one machine's Cursor cell and that row and column.
+ * Weighted burn is the base when it is set, then cleared so the matrix shows the sum.
+ * An all-zero scan does not create a Cursor column, and a missing machine row does not either.
+ */
+export function applyCursorUsage(report: Report, deviceId: string, usage: Usage): void {
+  if (!countedUsage(usage)) return;
   const row = report.team.matrix.rows.find((item) => item.device_id === deviceId);
   if (row === undefined) return;
+  const columns = report.team.matrix.columns;
+  let index = columns.findIndex((column) => column.provider === "cursor");
+  if (index === -1) {
+    columns.push(cursorColumn());
+    index = columns.length - 1;
+    for (const item of report.team.matrix.rows) item.cells.push(blankCell());
+  }
   while (row.cells.length <= index) row.cells.push(blankCell());
   const cell = row.cells[index];
   const column = columns[index];
   if (cell === undefined || column === undefined) return;
-  const previous = cell.burn ?? cell.usage;
-  cell.usage = { today: usage.today, "7d": usage["7d"], "30d": usage["30d"], "90d": usage["90d"] };
+  const add = (base: Usage): Usage => ({
+    today: base.today + usage.today,
+    "7d": base["7d"] + usage["7d"],
+    "30d": base["30d"] + usage["30d"],
+    "90d": base["90d"] + usage["90d"],
+  });
+  cell.usage = add(cell.burn ?? cell.usage);
   cell.burn = null;
   cell.burn_share = null;
   cell.share = { today: null, "7d": null, "30d": null, "90d": null };
-  const rowBase = row.burn ?? row.usage;
-  const rowNext = emptyUsage();
-  for (const period of PERIODS) rowNext[period] = rowBase[period] - previous[period] + usage[period];
-  row.usage = rowNext;
+  row.usage = add(row.burn ?? row.usage);
   row.burn = null;
   row.burn_share = null;
-  const columnBase = column.burn ?? column.usage;
-  const columnNext = emptyUsage();
-  for (const period of PERIODS) columnNext[period] = columnBase[period] - previous[period] + usage[period];
-  column.usage = columnNext;
+  column.usage = add(column.burn ?? column.usage);
   column.burn = null;
 }

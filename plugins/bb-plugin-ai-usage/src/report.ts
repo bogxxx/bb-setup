@@ -99,6 +99,16 @@ export interface TeamAccount {
   sessions: number;
   usage: Usage;
   burn: Usage | null;
+  /** Included API spend in the current Cursor cycle, in dollars. Bonus spend is separate. */
+  cycle_spend_usd?: number | null;
+  /** Included API allowance for that cycle, in dollars. */
+  cycle_limit_usd?: number | null;
+  /** Free usage beyond what was purchased, in dollars. */
+  cycle_bonus_usd?: number | null;
+  /** Charged spend over the trailing 30 UTC days, in dollars. */
+  spend_30d_usd?: number | null;
+  /** Charged spend for each matrix period, in dollars. Absent on an older snapshot. */
+  spend_usd?: Share | null;
   users: number;
   busiest: string | null;
   last_active_at: string | null;
@@ -373,6 +383,11 @@ export function readReport(raw: unknown): Report {
               sessions: num(x.sessions),
               usage: usage(x.usage),
               burn: ousage(x.burn),
+              cycle_spend_usd: onum(x.cycle_spend_usd),
+              cycle_limit_usd: onum(x.cycle_limit_usd),
+              cycle_bonus_usd: onum(x.cycle_bonus_usd),
+              spend_30d_usd: onum(x.spend_30d_usd),
+              spend_usd: oshare(x.spend_usd),
               users: num(x.users),
               busiest: ostr(x.busiest),
               last_active_at: ostr(x.last_active_at),

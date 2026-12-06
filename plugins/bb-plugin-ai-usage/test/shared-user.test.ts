@@ -167,6 +167,17 @@ describe("a bare login and its email are one account", () => {
     expect(matched[0]!.devices).toEqual(expect.arrayContaining(["host-a", "host-b"]));
   });
 
+  test("two claude emails that share a local part stay two cards", () => {
+    const report = readReport(structuredClone(demoTeam));
+    const window = (percentUsed: number) => [{ name: "7d", percentUsed, resetsAt: null as string | null }];
+    const observedAt = new Date().toISOString();
+    mergeMeasured(report, { hostName: "host-a", user: SHARED_USER, providers: [{ provider: "claude", name: "krechko.bogdan@gmail.com", plan: "max 5x", observedAt, windows: window(10) }] });
+    mergeMeasured(report, { hostName: "host-b", user: SHARED_USER, providers: [{ provider: "claude", name: "krechko.bogdan@work.com", plan: "max 5x", observedAt, windows: window(50) }] });
+    const matched = rows(report, "claude").filter((a) => a.name.startsWith("krechko.bogdan@"));
+    expect(matched.map((a) => a.name).sort()).toEqual(["krechko.bogdan@gmail.com", "krechko.bogdan@work.com"]);
+    expect(matched.map((a) => a.quota!.windows[0]!.percent).sort()).toEqual([10, 50]);
+  });
+
   test("a hostname with the same quota as a login still folds into it", () => {
     const report = readReport(structuredClone(demoTeam));
     mergeMeasured(report, { hostName: "host-a", user: SHARED_USER, providers: [claude("krechko.bogdan@gmail.com", 10)] });

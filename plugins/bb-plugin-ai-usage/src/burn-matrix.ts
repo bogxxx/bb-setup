@@ -1,6 +1,6 @@
 // The Devices × subscriptions cells that Burn has already counted.
 // ai-usage's weighted burn is a different number; it is not added on top.
-// Cursor is not filled here: its cells come from composer rows.
+// acp-cursor rows fill the Cursor column. Composer windows are added on top.
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -117,8 +117,8 @@ function columnKey(column: { provider: string }): string {
 
 function bucket(totals: Map<string, Usage>, hostId: string, providerId: string): Usage | null {
   const column = columnOf(providerId);
-  // Cursor's counted text is the latest prompt, not the bill. Composer rows replace it.
-  if (column === null || column === "cursor" || hostId === "") return null;
+  // acp-cursor tokens, counted rows, and log days fill the Cursor column.
+  if (column === null || hostId === "") return null;
   const id = `${hostId}\0${column}`;
   let usage = totals.get(id);
   if (usage === undefined) {
@@ -175,8 +175,13 @@ function readTotals(dataDir: string, now: number): Map<string, Usage> {
       }
     }
     if (burn === null) return totals;
+    // A Cursor thread Burn has billed counts its billed calls only: its stored-text counts are estimates of those calls.
+    const billed = new Set(
+      burn.all(`SELECT DISTINCT thread_id FROM usage_records WHERE json_extract(record, '$.kind') = 'billed'`).map((row) => String(row.thread_id)),
+    );
     for (const row of burn.all(
       `SELECT thread_id,
+              json_extract(record, '$.kind') AS kind,
               json_extract(record, '$.at') AS at,
               CASE WHEN json_extract(record, '$.kind') = 'counted'
                    THEN json_extract(record, '$.input')
@@ -194,12 +199,13 @@ function readTotals(dataDir: string, now: number): Map<string, Usage> {
                    THEN json_extract(record, '$.reasoning')
                    ELSE json_extract(record, '$.tokens.reasoning') END AS reasoning
        FROM usage_records
-       WHERE json_extract(record, '$.kind') = 'tokens'
+       WHERE json_extract(record, '$.kind') IN ('tokens', 'billed')
           OR (json_extract(record, '$.kind') = 'counted'
               AND IFNULL(json_extract(record, '$.pending'), 0) NOT IN (1, 'true', '1'))`,
     )) {
       const threadId = String(row.thread_id);
       if (logged.has(threadId)) continue;
+      if (row.kind === "counted" && billed.has(threadId)) continue;
       const joined = hosts.get(threadId);
       const usage = joined === undefined ? null : bucket(totals, joined.hostId, joined.providerId);
       const day = utcDay(row.at);
@@ -255,6 +261,55 @@ function ensureTokenColumns(report: Report, totals: Map<string, Usage>): void {
 export interface HostName {
   id: string;
   name: string;
+}
+
+/**
+ * Sums billed Cursor conversations onto the machine whose acp-cursor thread owned them.
+ * `sand-subagent-*` ids and ids with no identity are left out of every cell.
+ * A matched host is returned even when it is offline or destroyed.
+ */
+export function cursorUsageByHost(dataDir: string, byConversation: Readonly<Record<string, Usage>>): { byHost: Map<string, Usage>; hostNames: HostName[] } {
+  const byHost = new Map<string, Usage>();
+  const hostNames: HostName[] = [];
+  const bb = openDb(path.join(dataDir, "bb.db"));
+  if (bb === null) return { byHost, hostNames };
+  try {
+    const hostOf = new Map<string, HostName>();
+    for (const row of bb.all(
+      `SELECT DISTINCT e.provider_thread_id AS conversation_id, h.id AS host_id, h.name AS host_name
+       FROM events e
+       JOIN threads t ON t.id = e.thread_id
+       JOIN environments env ON env.id = t.environment_id
+       JOIN hosts h ON h.id = env.host_id
+       WHERE e.type = 'thread/identity' AND e.provider_thread_id IS NOT NULL AND e.provider_thread_id != '' AND t.provider_id = 'acp-cursor'`,
+    )) {
+      const conversationId = String(row.conversation_id ?? "");
+      const id = String(row.host_id ?? "");
+      const name = String(row.host_name ?? "");
+      if (conversationId === "" || id === "" || name === "" || hostOf.has(conversationId)) continue;
+      hostOf.set(conversationId, { id, name });
+    }
+    const named = new Map<string, string>();
+    for (const [conversationId, usage] of Object.entries(byConversation)) {
+      if (conversationId.startsWith("sand-subagent-")) continue;
+      const host = hostOf.get(conversationId);
+      if (host === undefined) continue;
+      let total = byHost.get(host.id);
+      if (total === undefined) {
+        total = empty();
+        byHost.set(host.id, total);
+        named.set(host.id, host.name);
+      }
+      total.today += usage.today;
+      total["7d"] += usage["7d"];
+      total["30d"] += usage["30d"];
+      total["90d"] += usage["90d"];
+    }
+    for (const [id, name] of named) hostNames.push({ id, name });
+    return { byHost, hostNames };
+  } finally {
+    bb.close();
+  }
 }
 
 /** The host names BB keeps in bb.db, for machines the host list does not show. */

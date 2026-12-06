@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { attentionWords, cardWindows, extraUsageWords, left, limitingWindows, matrixView, shown, tokenLabel, tokensM, windowLabel } from "../src/format";
+import { cursorEventsInput, cursorEventsOutput, measuredUsage } from "../src/contract";
 import { readReport, SchemaError } from "../src/report";
 
 // The repository demo reports sit beside the plugin only in the monorepo. The vendored copy
@@ -137,6 +138,76 @@ test("window labels name the session, the weekly limit, and a family", () => {
   expect(windowLabel(w("7d"))).toBe("Weekly · all models");
   expect(windowLabel(w("7d Opus"))).toBe("Weekly · Opus");
   expect(windowLabel(w("Claude Opus 5.5"))).toBe("Claude Opus 5.5");
+});
+
+test("a measured provider accepts Cursor spend fields and still accepts a provider without them", () => {
+  const base = { hostName: "h", user: "u", providers: [{ provider: "cursor", name: "Pro+", plan: "Pro+", windows: [] }] };
+  expect(measuredUsage.safeParse(base).success).toBe(true);
+  const withSpend = {
+    hostName: "h",
+    user: "u",
+    providers: [
+      {
+        ...base.providers[0]!,
+        cycleSpendUsd: 70,
+        cycleLimitUsd: 70,
+        cycleBonusUsd: 289.5,
+        spend30dUsd: 1083.9958,
+        spendUsd: { today: 1, "7d": 12, "30d": 1083.9958, "90d": 2000 },
+        usage: { today: 1, "7d": 2, "30d": 1_520_358_825, "90d": 4 },
+      },
+    ],
+  };
+  expect(measuredUsage.safeParse(withSpend).success).toBe(true);
+  expect(measuredUsage.safeParse(base).success).toBe(true);
+  expect(measuredUsage.safeParse({ ...base, providers: [{ ...base.providers[0]!, seat: "nope" }] }).success).toBe(false);
+  expect(measuredUsage.safeParse({ ...base, providers: [{ ...withSpend.providers[0]!, spendUsd: { today: 1, "7d": 2, "30d": 3, "90d": 4, lifetime: 5 } }] }).success).toBe(false);
+  expect(measuredUsage.safeParse({ ...base, providers: [{ ...base.providers[0]!, cycleBonus: 1 }] }).success).toBe(false);
+});
+
+test("a measured provider accepts an optional observedAt and still rejects unknown keys", () => {
+  const base = { hostName: "h", user: "u", providers: [{ provider: "claude", name: "a@b.co", plan: null, windows: [] }] };
+  expect(measuredUsage.safeParse(base).success).toBe(true);
+  expect(measuredUsage.safeParse({ ...base, providers: [{ ...base.providers[0]!, observedAt: "2026-11-24T22:00:09.861Z" }] }).success).toBe(true);
+  expect(measuredUsage.safeParse({ ...base, providers: [{ ...base.providers[0]!, observedAt: 1795557609861 }] }).success).toBe(false);
+  expect(measuredUsage.safeParse({ ...base, providers: [{ ...base.providers[0]!, fetchedAtMs: 1 }] }).success).toBe(false);
+});
+
+test("a report reads Cursor cycle spend when it is present and leaves it null when it is not", () => {
+  const raw = demo("team.json");
+  const missing = readReport(structuredClone(raw)).team.providers[0]!.accounts[0]!;
+  expect(missing.cycle_spend_usd).toBeNull();
+  expect(missing.cycle_limit_usd).toBeNull();
+  expect(missing.cycle_bonus_usd).toBeNull();
+  expect(missing.spend_30d_usd).toBeNull();
+  expect(missing.spend_usd).toBeNull();
+  raw.team.providers[0].accounts[0].cycle_spend_usd = 70;
+  raw.team.providers[0].accounts[0].cycle_limit_usd = 70;
+  raw.team.providers[0].accounts[0].cycle_bonus_usd = 289.5;
+  raw.team.providers[0].accounts[0].spend_30d_usd = 1083.9958;
+  raw.team.providers[0].accounts[0].spend_usd = { today: 1, "7d": 12, "30d": 1083.9958, "90d": 2000 };
+  const present = readReport(raw).team.providers[0]!.accounts[0]!;
+  expect(present.cycle_spend_usd).toBe(70);
+  expect(present.cycle_limit_usd).toBe(70);
+  expect(present.cycle_bonus_usd).toBe(289.5);
+  expect(present.spend_30d_usd).toBe(1083.9958);
+  expect(present.spend_usd).toEqual({ today: 1, "7d": 12, "30d": 1083.9958, "90d": 2000 });
+});
+
+test("cursorEvents accepts a positive now and a conversation map or null", () => {
+  expect(cursorEventsInput.safeParse({ now: 1_764_078_180_000 }).success).toBe(true);
+  expect(cursorEventsInput.safeParse({ now: 0 }).success).toBe(false);
+  expect(cursorEventsInput.safeParse({ now: -1 }).success).toBe(false);
+  expect(cursorEventsInput.safeParse({ now: 1.5 }).success).toBe(false);
+  expect(cursorEventsInput.safeParse({}).success).toBe(false);
+  expect(cursorEventsInput.safeParse({ now: 1, extra: true }).success).toBe(false);
+  const usage = { today: 1, "7d": 2, "30d": 3, "90d": 4 };
+  expect(cursorEventsOutput.safeParse({ byConversation: { "conv-1": usage }, oldest: 1_700_000_000_000, complete: true }).success).toBe(true);
+  expect(cursorEventsOutput.safeParse({ byConversation: {}, oldest: null, complete: false }).success).toBe(true);
+  expect(cursorEventsOutput.safeParse(null).success).toBe(true);
+  expect(cursorEventsOutput.safeParse({ byConversation: { "conv-1": usage } }).success).toBe(false);
+  expect(cursorEventsOutput.safeParse({ byConversation: { "conv-1": { today: 1 } }, oldest: null, complete: true }).success).toBe(false);
+  expect(cursorEventsOutput.safeParse({}).success).toBe(false);
 });
 
 test("extra usage is read when the report has it, and null when it does not", () => {
