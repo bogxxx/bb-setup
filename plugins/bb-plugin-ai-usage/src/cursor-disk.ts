@@ -37,9 +37,16 @@ function openDb(file: string): Sql | null {
   return { all: (sql) => db.prepare(sql).all(), close: () => db.close() };
 }
 
+/** The home directory at call time. `os.homedir()` is cached, so a test that points HOME elsewhere would still see the first one. */
+function cursorHome(): string {
+  const fromEnv = process.platform === "win32" ? process.env.USERPROFILE : process.env.HOME;
+  const trimmed = fromEnv?.trim() ?? "";
+  return trimmed !== "" ? trimmed : os.homedir();
+}
+
 /** Cursor's state database on this machine, or null when Cursor is not installed. */
 export function cursorStateFile(): string | null {
-  const home = os.homedir();
+  const home = cursorHome();
   const files = [
     process.env.APPDATA ? path.join(process.env.APPDATA, "Cursor", "User", "globalStorage", "state.vscdb") : "",
     path.join(home, "Library", "Application Support", "Cursor", "User", "globalStorage", "state.vscdb"),

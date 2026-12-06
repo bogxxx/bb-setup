@@ -108,6 +108,16 @@ export function usd(v: number): string {
   return `$${Math.round(v).toLocaleString("en-US")}`;
 }
 
+/** Dollars with cents: "$91.68", "$1,084.00". */
+export function usdExact(v: number): string {
+  const cents = Math.round(v * 100);
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(cents);
+  const whole = Math.trunc(abs / 100);
+  const frac = String(abs % 100).padStart(2, "0");
+  return `${sign}$${whole.toLocaleString("en-US")}.${frac}`;
+}
+
 /** Weighted tokens where the report sent them, else input plus output. */
 export function shown(x: { burn: Usage | null; usage: Usage }): Usage {
   return x.burn ?? x.usage;

@@ -1,6 +1,7 @@
-// Usage that ai-usage does not collect, measured on the machine where the
-// login lives. Codex is the ChatGPT rate-limit endpoint. Copilot is the
-// GitHub account stored by the Copilot app, not the gh CLI.
+// Usage measured on the machine where the login lives. Codex is the ChatGPT
+// rate-limit endpoint. Copilot is the GitHub account stored by the Copilot
+// app, not the gh CLI. Claude is the utilization cached in `.claude.json`,
+// which is all this host has when Claude itself has not been used in the last hour.
 import { runSync } from "./sync-run.js";
 import { EXTRAS_BUDGET_MS, startBudget, stepLimit } from "./budget.js";
 import { existsSync, readFileSync } from "node:fs";
@@ -9,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { readCursorUsage } from "./cursor-disk.js";
 import { copilotProfileQuota, copilotProfiles, quotaLogins } from "./local-providers.js";
-import type { Usage } from "./report.js";
+import type { Share, Usage } from "./report.js";
 
 export interface MeasuredWindow {
   name: string;
@@ -25,6 +26,20 @@ export interface MeasuredProvider {
   windows: MeasuredWindow[];
   /** The key of a Copilot seat logged in under ~/.config/gh-<key>; absent for the default login. */
   profile?: string;
+  /** Included Cursor API spend for the current cycle, in dollars. */
+  cycleSpendUsd?: number | null;
+  /** Included API allowance for that cycle, in dollars. */
+  cycleLimitUsd?: number | null;
+  /** Free Cursor usage beyond what was purchased, in dollars. */
+  cycleBonusUsd?: number | null;
+  /** Charged Cursor spend over 30 UTC days, in dollars. */
+  spend30dUsd?: number | null;
+  /** Charged Cursor spend for today, 7d, 30d, and 90d, in dollars. Omitted when this reading has none. */
+  spendUsd?: Share;
+  /** Four-field Cursor token totals for the matrix windows. */
+  usage?: Usage;
+  /** When this login's own cache was fetched. Absent when the reading itself is the observation. */
+  observedAt?: string;
 }
 
 export interface MeasuredUsage {
@@ -383,6 +398,116 @@ export function otherLogins(have: MeasuredProvider[]): MeasuredProvider[] {
   return out;
 }
 
+function record(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function text(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+const CLAUDE_PLAN: Record<string, string> = {
+  default_claude_max_5x: "max 5x",
+  default_claude_max_20x: "max 20x",
+  default_claude_pro: "pro",
+};
+
+function namedClaudeWindow(block: unknown): { percentUsed: number; resetsAt: string | null } | null {
+  const row = record(block);
+  if (row === null) return null;
+  const percentUsed = finiteNumber(row.utilization);
+  if (percentUsed === null) return null;
+  return { percentUsed, resetsAt: text(row.resets_at) };
+}
+
+function limitClaudeWindow(limits: unknown[], kind: string): { percentUsed: number; resetsAt: string | null } | null {
+  for (const item of limits) {
+    const row = record(item);
+    if (row === null || row.kind !== kind) continue;
+    const percentUsed = finiteNumber(row.percent);
+    if (percentUsed === null) continue;
+    return { percentUsed, resetsAt: text(row.resets_at) };
+  }
+  return null;
+}
+
+/**
+ * A Claude login from its config: the cached utilization, observed when that cache was fetched.
+ * Null without an email, a fetch time, or a window. The full email is the name, so two addresses
+ * stay two logins. A plan this plugin does not name is left unset.
+ */
+export function claudeFromConfig(parsed: unknown): MeasuredProvider | null {
+  const root = record(parsed);
+  if (root === null) return null;
+  const oauth = record(root.oauthAccount);
+  const email = oauth === null ? null : text(oauth.emailAddress);
+  if (email === null) return null;
+  const cache = record(root.cachedUsageUtilization);
+  if (cache === null) return null;
+  const fetched = finiteNumber(cache.fetchedAtMs);
+  if (fetched === null || fetched <= 0) return null;
+  const cacheId = text(cache.accountUuid);
+  const oauthId = oauth === null ? null : text(oauth.accountUuid);
+  if (cacheId !== null && oauthId !== null && cacheId !== oauthId) return null;
+  const util = record(cache.utilization);
+  if (util === null) return null;
+  const limits = Array.isArray(util.limits) ? util.limits : [];
+  const windows: MeasuredWindow[] = [];
+  const weekly = namedClaudeWindow(util.seven_day) ?? limitClaudeWindow(limits, "weekly_all");
+  if (weekly !== null) windows.push({ name: "7d", ...weekly });
+  const session = namedClaudeWindow(util.five_hour) ?? limitClaudeWindow(limits, "session");
+  if (session !== null) windows.push({ name: "5h", ...session });
+  const scoped: MeasuredWindow[] = [];
+  const seen = new Set<string>();
+  for (const item of limits) {
+    const row = record(item);
+    if (row === null || row.kind !== "weekly_scoped") continue;
+    const scope = record(row.scope);
+    const model = scope === null ? null : record(scope.model);
+    const display = model === null ? null : text(model.display_name);
+    const percentUsed = finiteNumber(row.percent);
+    if (display === null || percentUsed === null) continue;
+    const name = `7d ${display}`;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    scoped.push({ name, percentUsed, resetsAt: text(row.resets_at) });
+  }
+  for (const [key, name] of [
+    ["seven_day_opus", "7d Opus"],
+    ["seven_day_sonnet", "7d Sonnet"],
+  ] as const) {
+    if (seen.has(name)) continue;
+    const row = namedClaudeWindow(util[key]);
+    if (row === null) continue;
+    seen.add(name);
+    scoped.push({ name, ...row });
+  }
+  scoped.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  windows.push(...scoped);
+  if (windows.length === 0) return null;
+  const tier = oauth === null ? null : (text(oauth.organizationRateLimitTier) ?? text(oauth.userRateLimitTier));
+  return {
+    provider: "claude",
+    name: email,
+    plan: tier === null ? null : (CLAUDE_PLAN[tier] ?? null),
+    windows,
+    observedAt: new Date(fetched).toISOString(),
+  };
+}
+
+/** The Claude config on this machine. The file only: no network and no claude process. */
+function claude(): MeasuredProvider | null {
+  const dir = process.env.CLAUDE_CONFIG_DIR?.trim() ?? "";
+  const file = dir !== "" ? path.join(dir, ".claude.json") : home(".claude.json");
+  return claudeFromConfig(readJson(file));
+}
+
 let queue: Promise<unknown> = Promise.resolve();
 
 /**
@@ -425,6 +550,7 @@ async function measureNow(budgetMs: number, queued: number): Promise<MeasuredUsa
     }
   };
   await run("codex", async () => push(await codex()));
+  await run("claude", () => push(claude()));
   await run("copilot", () => push(copilot()));
   await run("copilot profiles", () => {
     for (const profile of copilotProfiles()) {
@@ -440,7 +566,20 @@ async function measureNow(budgetMs: number, queued: number): Promise<MeasuredUsa
     }
   });
   await run("quota logins", () => {
-    for (const item of quotaLogins()) push(item);
+    for (const item of quotaLogins()) {
+      push({
+        provider: item.provider,
+        name: item.name,
+        plan: item.plan,
+        windows: item.windows,
+        ...(item.usage !== undefined ? { usage: item.usage } : {}),
+        ...(item.cycle_spend_usd !== undefined ? { cycleSpendUsd: item.cycle_spend_usd } : {}),
+        ...(item.cycle_limit_usd !== undefined ? { cycleLimitUsd: item.cycle_limit_usd } : {}),
+        ...(item.cycle_bonus_usd !== undefined ? { cycleBonusUsd: item.cycle_bonus_usd } : {}),
+        ...(item.spend_30d_usd !== undefined ? { spend30dUsd: item.spend_30d_usd } : {}),
+        ...(item.spend_usd != null ? { spendUsd: item.spend_usd } : {}),
+      });
+    }
   });
   await run("other logins", () => {
     for (const item of otherLogins(providers)) push(item);

@@ -26,7 +26,9 @@ import {
   quotaAge,
   share,
   shortName,
+  tokensM,
   usd,
+  usdExact,
   windowLabel,
 } from "../src/format";
 import { PERIODS, type CostQuestion, type Period, type Report, type TeamAccount } from "../src/report";
@@ -43,12 +45,13 @@ export interface ReportProps {
 
 export function ReportView(props: ReportProps) {
   const { report } = props;
+  const [period, setPeriod] = useState<Period>("30d");
   return (
     <div className="space-y-6">
       <AttentionList {...props} />
-      <Subscriptions {...props} />
+      <Subscriptions {...props} period={period} />
       {report.cost !== null ? <CostBlock {...props} /> : null}
-      <MatrixBlock report={report} />
+      <MatrixBlock report={report} period={period} onPeriodChange={setPeriod} />
       <Devices {...props} />
     </div>
   );
@@ -81,7 +84,7 @@ function accountTitle(p: string, a: TeamAccount): string {
   return `${provider(p)} ${a.alias ?? a.name}`;
 }
 
-function Subscriptions({ report, now, timeZone }: ReportProps) {
+function Subscriptions({ report, now, timeZone, period }: ReportProps & { period: Period }) {
   const groups = report.team.providers
     .map((p) => ({ provider: p.provider, accounts: p.accounts.filter((a) => a.subscription) }))
     .filter((p) => p.accounts.length > 0);
@@ -94,6 +97,8 @@ function Subscriptions({ report, now, timeZone }: ReportProps) {
             const windows = cardWindows(g.provider, a);
             const extra = a.extra_usage !== null && g.provider === "claude" ? extraUsageWords(a.extra_usage) : null;
             const age = a.quota !== null ? quotaAge(a.quota, now) : 0;
+            const periodTokens = a.usage[period];
+            const periodSpend = a.spend_usd?.[period] ?? (period === "30d" ? (a.spend_30d_usd ?? null) : null);
             return (
               <div key={`${g.provider}/${a.label}`} className="space-y-2 rounded-lg border border-border bg-card p-3">
                 <div className="flex items-center justify-between gap-2">
@@ -116,10 +121,20 @@ function Subscriptions({ report, now, timeZone }: ReportProps) {
                           {w.resets_at !== null ? (
                             <span className="text-muted-foreground"> · resets {clock(w.resets_at, now, timeZone)}</span>
                           ) : null}
+                          {g.provider === "cursor" && w.name === "API" && a.cycle_spend_usd != null ? (
+                            <span className="text-muted-foreground">
+                              {` · ${usdExact(a.cycle_spend_usd)}${a.cycle_limit_usd != null ? ` of ${usdExact(a.cycle_limit_usd)}` : ""} included`}
+                            </span>
+                          ) : null}
                         </span>
                       </div>
                       <Bar percent={barPercent(w)} state={barState(w)} />
                       {forecast !== null ? <div className="text-[11px] text-muted-foreground">{forecast}</div> : null}
+                      {g.provider === "cursor" && w.name === "API" && a.cycle_bonus_usd != null && a.cycle_bonus_usd > 0 ? (
+                        <div className="text-[11px] text-muted-foreground" title="Free usage beyond what was purchased">
+                          Bonus: {usdExact(a.cycle_bonus_usd)}
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })}
@@ -130,6 +145,11 @@ function Subscriptions({ report, now, timeZone }: ReportProps) {
                 ) : null}
                 {windows.length === 0 && a.no_reading !== null ? <div className="text-xs text-muted-foreground">{a.no_reading}</div> : null}
                 {windows.length === 0 && a.no_reading === null ? <div className="text-xs text-muted-foreground">No reading of its limits yet</div> : null}
+                {g.provider === "cursor" && (periodSpend != null || periodTokens > 0) ? (
+                  <div className="text-[11px] text-muted-foreground">
+                    {period === "today" ? "Today" : period}: {tokensM(periodTokens)} tok{periodSpend != null ? ` · ${usdExact(periodSpend)}` : ""}
+                  </div>
+                ) : null}
                 <div className="text-[11px] text-muted-foreground">
                   {a.users === 1 ? "1 user" : `${a.users} users`}
                   {a.devices.length > 1 ? ` · ${a.devices.length} machines` : ""}
@@ -146,8 +166,7 @@ function Subscriptions({ report, now, timeZone }: ReportProps) {
   );
 }
 
-function MatrixBlock({ report }: { report: Report }) {
-  const [period, setPeriod] = useState<Period>("7d");
+function MatrixBlock({ report, period, onPeriodChange }: { report: Report; period: Period; onPeriodChange: (period: Period) => void }) {
   if (report.team.matrix.rows.length === 0) return null;
   const m = matrixView(report, period);
   const span = period === "today" && report.team.today_local ? "Today" : `${PERIODS.find((p) => p.id === period)?.title} UTC`;
@@ -162,7 +181,7 @@ function MatrixBlock({ report }: { report: Report }) {
               type="button"
               role="tab"
               aria-selected={p.id === period}
-              onClick={() => setPeriod(p.id)}
+              onClick={() => onPeriodChange(p.id)}
               className={cn("rounded-md px-2 py-0.5 text-xs", p.id === period ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}
             >
               {p.title}

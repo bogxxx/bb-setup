@@ -131,6 +131,7 @@ describe("profile Copilot seats", () => {
   });
 
   test("a stored snapshot with a seat is filtered the same way", () => {
+    setSystemTime(new Date(NOW));
     const snap = { at: Date.now() - THREE_HOURS, alias: "host-seat", user: "u", providers: [seat("default-login", 10), seat("bohdan-krechko_ssgia", 55, "sopra")] };
     const report = readReport(structuredClone(demoTeam));
     mergeMachine(report, { id: "m1", name: "host-seat" }, null, snap, "u");

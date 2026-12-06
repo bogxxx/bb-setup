@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { copilotFromReading, copilotReader, GH_COPILOT_JQ, measureUsage } from "../src/measure";
+import { claudeFromConfig, copilotFromReading, copilotReader, GH_COPILOT_JQ, measureUsage } from "../src/measure";
 
 describe("measureUsage budget", () => {
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, fetch: globalThis.fetch };
@@ -89,5 +89,102 @@ describe("Copilot on every system", () => {
     for (const field of ["copilot_plan", "login", "quota_snapshots", "percent_remaining", "quota_reset_date_utc"]) {
       expect(GH_COPILOT_JQ).toContain(field);
     }
+  });
+});
+
+describe("Claude config cache", () => {
+  const fetchedAtMs = 1_795_557_609_861;
+  const observedAt = new Date(fetchedAtMs).toISOString();
+  const config = (utilization: Record<string, unknown>, oauth: Record<string, unknown> = {}, cache: Record<string, unknown> = {}) => ({
+    oauthAccount: { emailAddress: "krechko.bogdan@gmail.com", accountUuid: "acct-1", organizationRateLimitTier: "default_claude_max_5x", ...oauth },
+    cachedUsageUtilization: { fetchedAtMs, accountUuid: "acct-1", utilization, ...cache },
+  });
+
+  test("reads the weekly limit, the session, a family, when it was fetched, and the plan", () => {
+    const reading = claudeFromConfig(
+      config({
+        seven_day: { utilization: 16, resets_at: "2026-11-27T14:59:59.764Z" },
+        five_hour: { utilization: 40, resets_at: "2026-11-24T23:59:59.764Z" },
+        limits: [
+          { kind: "weekly_all", percent: 99, resets_at: "2026-11-27T00:00:00Z" },
+          { kind: "session", percent: 98, resets_at: "2026-11-24T00:00:00Z" },
+          { kind: "weekly_scoped", percent: 3, resets_at: "2026-11-27T15:00:00Z", scope: { model: { display_name: "Fable" } } },
+        ],
+      }),
+    );
+    expect(reading).toEqual({
+      provider: "claude",
+      name: "krechko.bogdan@gmail.com",
+      plan: "max 5x",
+      observedAt,
+      windows: [
+        { name: "7d", percentUsed: 16, resetsAt: "2026-11-27T14:59:59.764Z" },
+        { name: "5h", percentUsed: 40, resetsAt: "2026-11-24T23:59:59.764Z" },
+        { name: "7d Fable", percentUsed: 3, resetsAt: "2026-11-27T15:00:00Z" },
+      ],
+    });
+  });
+
+  test("limits entries supply the weekly and session windows when the named blocks are absent", () => {
+    const reading = claudeFromConfig(
+      config({
+        limits: [
+          { kind: "session", percent: 40, resets_at: "2026-11-24T23:59:59Z" },
+          { kind: "weekly_all", percent: 16, resets_at: "2026-11-27T14:59:59Z" },
+          { kind: "weekly_scoped", percent: 3, resets_at: "2026-11-27T15:00:00Z", scope: { model: { display_name: " Fable " } } },
+        ],
+      }),
+    );
+    expect(reading?.windows.map((w) => [w.name, w.percentUsed])).toEqual([
+      ["7d", 16],
+      ["5h", 40],
+      ["7d Fable", 3],
+    ]);
+    expect(claudeFromConfig(config({ five_hour: { utilization: 1, resets_at: null } }, { organizationRateLimitTier: null, userRateLimitTier: "default_claude_pro" }))?.plan).toBe("pro");
+    expect(claudeFromConfig(config({ five_hour: { utilization: 1, resets_at: null } }, { organizationRateLimitTier: "default_claude_max_20x" }))?.plan).toBe("max 20x");
+    expect(claudeFromConfig(config({ five_hour: { utilization: 1, resets_at: null } }, { organizationRateLimitTier: "team" }))?.plan).toBeNull();
+  });
+
+  test("a cache for a different account is not this login", () => {
+    const utilization = { seven_day: { utilization: 16, resets_at: "2026-11-27T00:00:00Z" } };
+    expect(claudeFromConfig(config(utilization, {}, { accountUuid: "acct-2" }))).toBeNull();
+    expect(claudeFromConfig(config(utilization, { accountUuid: "" }, { accountUuid: "acct-2" }))?.name).toBe("krechko.bogdan@gmail.com");
+    expect(claudeFromConfig(config(utilization, {}, { accountUuid: "" }))?.name).toBe("krechko.bogdan@gmail.com");
+  });
+
+  test("a missing fetch time or no windows is no reading", () => {
+    expect(claudeFromConfig(config({ seven_day: { utilization: 16, resets_at: null } }, {}, { fetchedAtMs: undefined }))).toBeNull();
+    expect(claudeFromConfig(config({ seven_day: { utilization: 16, resets_at: null } }, {}, { fetchedAtMs: 0 }))).toBeNull();
+    expect(claudeFromConfig(config({}))).toBeNull();
+    expect(claudeFromConfig(config({ five_hour: null, seven_day: { utilization: "16" }, limits: [] }))).toBeNull();
+    expect(claudeFromConfig(config({ seven_day: { utilization: 1, resets_at: null } }, { emailAddress: "  " }))).toBeNull();
+  });
+
+  test("opus and sonnet blocks fill family windows that limits do not already name", () => {
+    const reading = claudeFromConfig(
+      config({
+        seven_day: { utilization: 10, resets_at: "2026-11-27T00:00:00Z" },
+        seven_day_opus: { utilization: 4, resets_at: "2026-11-27T01:00:00Z" },
+        seven_day_sonnet: { utilization: 6, resets_at: "2026-11-27T02:00:00Z" },
+      }),
+    );
+    expect(reading?.windows).toEqual([
+      { name: "7d", percentUsed: 10, resetsAt: "2026-11-27T00:00:00Z" },
+      { name: "7d Opus", percentUsed: 4, resetsAt: "2026-11-27T01:00:00Z" },
+      { name: "7d Sonnet", percentUsed: 6, resetsAt: "2026-11-27T02:00:00Z" },
+    ]);
+    const named = claudeFromConfig(
+      config({
+        seven_day: { utilization: 10, resets_at: "2026-11-27T00:00:00Z" },
+        seven_day_opus: { utilization: 4, resets_at: "2026-11-27T01:00:00Z" },
+        seven_day_sonnet: { utilization: 6, resets_at: "2026-11-27T02:00:00Z" },
+        limits: [{ kind: "weekly_scoped", percent: 9, resets_at: "2026-11-27T03:00:00Z", scope: { model: { display_name: "Opus" } } }],
+      }),
+    );
+    expect(named?.windows).toEqual([
+      { name: "7d", percentUsed: 10, resetsAt: "2026-11-27T00:00:00Z" },
+      { name: "7d Opus", percentUsed: 9, resetsAt: "2026-11-27T03:00:00Z" },
+      { name: "7d Sonnet", percentUsed: 6, resetsAt: "2026-11-27T02:00:00Z" },
+    ]);
   });
 });

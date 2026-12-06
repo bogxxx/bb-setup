@@ -96,12 +96,38 @@ export const cursorTokens = z
   })
   .strict();
 
+/** Charged Cursor spend for each matrix period, in dollars. Absent on an older reading. */
+const cursorSpend = z
+  .object({
+    today: z.number().nullable(),
+    "7d": z.number().nullable(),
+    "30d": z.number().nullable(),
+    "90d": z.number().nullable(),
+  })
+  .strict();
+
 export const measuredUsage = z
   .object({
     hostName: z.string(),
     user: z.string(),
     providers: z.array(
-      z.object({ provider: z.string(), name: z.string(), plan: z.string().nullable(), windows: z.array(measuredWindow), profile: z.string().optional() }).strict(),
+      z
+        .object({
+          provider: z.string(),
+          name: z.string(),
+          plan: z.string().nullable(),
+          windows: z.array(measuredWindow),
+          profile: z.string().optional(),
+          /** When this login's own cache was fetched. Absent when the reading itself is the observation. */
+          observedAt: z.string().optional(),
+          cycleSpendUsd: z.number().nullable().optional(),
+          cycleLimitUsd: z.number().nullable().optional(),
+          cycleBonusUsd: z.number().nullable().optional(),
+          spend30dUsd: z.number().nullable().optional(),
+          spendUsd: cursorSpend.optional(),
+          usage: cursorTokens.optional(),
+        })
+        .strict(),
     ),
     cursorTokens: cursorTokens.nullable().optional(),
     /** How long the call waited behind an earlier one on this machine, and how long each step took. */
@@ -113,12 +139,23 @@ export const measuredUsage = z
   .strict();
 export type MeasuredUsage = z.infer<typeof measuredUsage>;
 
+export const cursorEventsInput = z.object({ now: z.number().int().positive() }).strict();
+export const cursorEventsOutput = z
+  .object({
+    byConversation: z.record(z.string(), cursorTokens),
+    oldest: z.number().nullable(),
+    complete: z.boolean(),
+  })
+  .strict()
+  .nullable();
+
 export const hostContract = defineRpcContract({
   probe: { input: z.object({}).strict(), output: probeOutput },
   run: { input: runInput, output: runOutput },
   relay: { input: relayInput, output: relayOutput },
   install: { input: installInput, output: installOutput },
   extras: { input: z.object({}).strict(), output: measuredUsage },
+  cursorEvents: { input: cursorEventsInput, output: cursorEventsOutput },
 });
 
 export const hostSignals = {

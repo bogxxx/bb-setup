@@ -12,10 +12,11 @@ import { BusyError, Jobs } from "./src/jobs.js";
 import { withDeadline } from "./src/deadline.js";
 import { Refresher, refreshTargets, retryWithBackoff } from "./src/schedule.js";
 import { autoInstallable, installRefusal, NOTHING_COLLECTED, phaseOf, shownPhase, type HostFacts } from "./src/phase.js";
-import { fillMatrixFromBurn, mergeCopilotColumns } from "./src/burn-matrix.js";
-import { applyCursorUsage } from "./src/cursor-usage.js";
+import { cursorUsageByHost, fillMatrixFromBurn, mergeCopilotColumns, type HostName } from "./src/burn-matrix.js";
+import { applyCursorUsage, coveredCursorPeriods, reusableCursorSplit, setCursorAccountUsage, type CursorPeriod } from "./src/cursor-usage.js";
+import { machineInMatrix } from "./src/local-providers.js";
 import { readReport, SchemaError, type Report, type Usage } from "./src/report.js";
-import { applyPoolExtraUsage, poolStatusSchema, type PoolStatus } from "./src/pool.js";
+import { applyPool, poolStatusSchema, type PoolStatus } from "./src/pool.js";
 import { nextShown, reportForClient } from "./src/shown.js";
 import { mergeMachine, readTaken } from "./src/take.js";
 import { rpcContract, type HostView, type JobKind, type JobView } from "./src/rpc.js";
@@ -168,6 +169,19 @@ export default async function plugin(bb: BbPluginApi) {
     return call;
   }
 
+  /**
+   * Filtered Cursor events for one machine. A refresh that comes meanwhile waits for the call
+   * already out, and the call is not part of extras, which has its own shorter budget.
+   */
+  const cursorEventsOut = new Map<string, Promise<{ byConversation: Record<string, Usage>; oldest: number | null; complete: boolean } | null>>();
+  function cursorEventsOf(hostId: string, now: number): Promise<{ byConversation: Record<string, Usage>; oldest: number | null; complete: boolean } | null> {
+    const out = cursorEventsOut.get(hostId);
+    if (out !== undefined) return out;
+    const call = callHost("cursorEvents", { now }, { hostId, timeoutMs: 60_000 }).finally(() => cursorEventsOut.delete(hostId));
+    cursorEventsOut.set(hostId, call);
+    return call;
+  }
+
   /** Refreshes a machine, and again after a backoff while it has no probe yet. Stops once the plugin is disposed. */
   function refreshUntilProbed(hostId: string): Promise<void> {
     return retryWithBackoff(
@@ -254,6 +268,52 @@ export default async function plugin(bb: BbPluginApi) {
     return taken;
   }
 
+  /** Per-host Cursor tokens from the last successful filtered read, kept when that machine is offline. */
+  interface CursorHostSplit {
+    at: number;
+    byHost: Record<string, Usage>;
+    hostNames: HostName[];
+    complete: true;
+  }
+
+  function hostLabel(device: string): string {
+    const label = device.toLowerCase();
+    const at = label.lastIndexOf("@");
+    return at === -1 ? label : label.slice(at + 1);
+  }
+
+  function usagePositive(usage: Usage | undefined): boolean {
+    return usage !== undefined && (usage.today > 0 || usage["7d"] > 0 || usage["30d"] > 0 || usage["90d"] > 0);
+  }
+
+  function blankUsage(): Usage {
+    return { today: 0, "7d": 0, "30d": 0, "90d": 0 };
+  }
+
+  /**
+   * A billed host with no row yet is added. Two machines can share a name, so a row that
+   * already belongs to a different id is left alone and this host gets its own row.
+   */
+  function ensureHostRow(report: Report, host: HostName): void {
+    if (report.team.matrix.rows.some((row) => row.device_id === host.id)) return;
+    const nameTaken = report.team.matrix.rows.some((row) => hostLabel(row.device) === host.name.toLowerCase() && row.device_id !== "" && row.device_id !== host.id);
+    if (!nameTaken) {
+      machineInMatrix(report, host.name, "", host.id);
+      return;
+    }
+    const share = { today: null, "7d": null, "30d": null, "90d": null };
+    report.team.matrix.rows.push({
+      device: host.name,
+      device_id: host.id,
+      cells: report.team.matrix.columns.map(() => ({ usage: blankUsage(), burn: null, share: { ...share }, burn_share: null })),
+      usage: blankUsage(),
+      burn: null,
+      share,
+      burn_share: null,
+      burn_estimated: false,
+    });
+  }
+
   /** A machine's logins and row as they were at its last live reading, kept so it still shows when offline. */
   interface Snapshot {
     at: number;
@@ -338,20 +398,74 @@ export default async function plugin(bb: BbPluginApi) {
       const fallbackUser = !hasUser && machine.status === "connected" ? (cache(machine.id).probe?.user ?? (await probeHost(machine.id))?.user ?? "") : "";
       mergeMachine(next, machine, reading, snap, fallbackUser, { showProfileSeats: showBbCopilotSeats });
     }
+    const now = Date.now();
     try {
-      fillMatrixFromBurn(next, bb.server.experimental_dataDir, Date.now(), list.hosts.map((h) => ({ id: h.id, name: h.name })));
+      fillMatrixFromBurn(next, bb.server.experimental_dataDir, now, list.hosts.map((h) => ({ id: h.id, name: h.name })));
     } catch (error) {
       bb.log.warn(`burn tokens failed: ${error instanceof Error ? error.message : String(error)}`);
     }
-    // Burn does not fill Cursor, and a second Copilot seat must not stay its own column.
+    // Composer windows are added onto Burn's Cursor column, and a second Copilot seat must not stay its own column.
     mergeCopilotColumns(next);
+    // One Cursor account's API total replaces the column. It is not added to Burn's text rows or summed across machines.
+    let cursorApi: { at: number; deviceId: string; usage: Usage; live: boolean } | null = null;
     for (const machine of persistent) {
       const reading = live.find((x) => x.id === machine.id)?.measured ?? null;
       const snap = snaps.get(machine.id) ?? null;
-      const tokens = reading !== null ? (reading.cursorTokens ?? null) : (snap?.cursorTokens ?? null);
-      if (tokens !== null) applyCursorUsage(next, machine.id, tokens);
+      const providers = reading?.providers ?? snap?.providers;
+      const usage = providers?.find((provider) => provider.provider === "cursor" && provider.usage !== undefined)?.usage;
+      const at = reading !== null ? Date.now() : (snap?.at ?? 0);
+      if (usage !== undefined && (cursorApi === null || at > cursorApi.at)) cursorApi = { at, deviceId: machine.id, usage, live: reading !== null };
     }
-    const reported = applyPoolExtraUsage(next, await poolAccounts());
+    if (cursorApi !== null) {
+      let split: { byHost: Map<string, Usage>; hostNames: HostName[]; covered?: ReadonlySet<CursorPeriod> } | null = null;
+      // Pagination runs only on the machine that supplied the aggregate, and only while that reading is live.
+      if (cursorApi.live) {
+        try {
+          const events = await cursorEventsOf(cursorApi.deviceId, now);
+          if (events !== null) {
+            const covered = coveredCursorPeriods(events.oldest, events.complete, now);
+            if (covered.length > 0) {
+              const joined = cursorUsageByHost(bb.server.experimental_dataDir, events.byConversation);
+              split = events.complete ? joined : { ...joined, covered: new Set(covered) };
+              // A scan that stopped before the 90d start is not stored. The next live read tries again.
+              if (events.complete) {
+                await bb.storage.kv.set("cursor-host-usage", {
+                  at: now,
+                  byHost: Object.fromEntries(joined.byHost),
+                  hostNames: joined.hostNames,
+                  complete: true,
+                } satisfies CursorHostSplit);
+              }
+            }
+          }
+        } catch (error) {
+          bb.log.warn(`cursor events on ${labelOf(cursorApi.deviceId)} failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      if (split === null) {
+        const cached = await bb.storage.kv.get<CursorHostSplit>("cursor-host-usage");
+        if (cached != null && cached.byHost != null && reusableCursorSplit(cached, cursorApi.at)) {
+          split = { byHost: new Map(Object.entries(cached.byHost)), hostNames: Array.isArray(cached.hostNames) ? cached.hostNames : [] };
+        }
+      }
+      if (split !== null) {
+        for (const host of split.hostNames) {
+          if (!usagePositive(split.byHost.get(host.id))) continue;
+          if (next.team.matrix.rows.some((row) => row.device_id === host.id)) continue;
+          ensureHostRow(next, host);
+        }
+      }
+      setCursorAccountUsage(next, cursorApi.deviceId, cursorApi.usage, split?.byHost, split?.covered);
+    }
+    else {
+      for (const machine of persistent) {
+        const reading = live.find((x) => x.id === machine.id)?.measured ?? null;
+        const snap = snaps.get(machine.id) ?? null;
+        const tokens = reading !== null ? (reading.cursorTokens ?? null) : (snap?.cursorTokens ?? null);
+        if (tokens !== null) applyCursorUsage(next, machine.id, tokens);
+      }
+    }
+    const reported = applyPool(next, await poolAccounts(), Date.now());
     const stored = cache(reportHostId);
     // A read taken or cleared while this merge ran supersedes it; its own merge comes next.
     if (stored.local !== base) return;

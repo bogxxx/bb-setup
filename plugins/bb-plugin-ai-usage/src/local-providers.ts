@@ -6,6 +6,8 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { stepLimit } from "./budget.js";
+import { cursorStateFile } from "./cursor-disk.js";
+import { periodStartMs } from "./cursor-usage.js";
 import type { MatrixCell, Quota, Report, Share, TeamAccount, Usage, Window } from "./report.js";
 
 const require = createRequire(import.meta.url);
@@ -199,17 +201,109 @@ function curlBin(): string {
 }
 
 function cursorAuthFile(): string | null {
-  const home = os.homedir();
+  const fromEnv = process.platform === "win32" ? process.env.USERPROFILE : process.env.HOME;
+  const trimmed = fromEnv?.trim() ?? "";
+  const home = trimmed !== "" ? trimmed : os.homedir();
+  const xdg = process.env.XDG_CONFIG_HOME?.trim() ?? "";
   const files = [
     process.env.APPDATA ? path.join(process.env.APPDATA, "Cursor", "auth.json") : "",
     path.join(home, "Library", "Application Support", "Cursor", "auth.json"),
     path.join(home, ".config", "Cursor", "auth.json"),
     path.join(home, "AppData", "Roaming", "Cursor", "auth.json"),
+    xdg !== "" ? path.join(xdg, "Cursor", "auth.json") : "",
+    xdg !== "" ? path.join(xdg, "cursor", "auth.json") : "",
+    path.join(home, ".config", "cursor", "auth.json"),
+    path.join(home, ".cursor", "auth.json"),
   ];
   return files.find((file) => file !== "" && existsSync(file)) ?? null;
 }
 
-function cursorApi(token: string, method: string): Record<string, unknown> | null {
+function accessTokenText(value: unknown): string {
+  let text = "";
+  if (typeof value === "string") text = value;
+  else if (value instanceof Uint8Array) text = Buffer.from(value).toString("utf8");
+  text = text.trim();
+  if (text.startsWith('"')) {
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (typeof parsed === "string") return parsed.trim();
+    } catch {
+      return text;
+    }
+  }
+  return text;
+}
+
+/** Cursor's access token from auth.json, or from state.vscdb when that file has none. */
+export function cursorAccessToken(): string | null {
+  const file = cursorAuthFile();
+  if (file !== null) {
+    try {
+      const token = accessTokenText((JSON.parse(readFileSync(file, "utf8")) as { accessToken?: unknown }).accessToken);
+      if (token !== "") return token;
+    } catch {
+      // The file is unreadable. The state database may still hold a token.
+    }
+  }
+  const state = cursorStateFile();
+  if (state === null) return null;
+  const db = openDb(state);
+  if (db === null) return null;
+  try {
+    const row = db.get("SELECT value FROM ItemTable WHERE key = 'cursorAuth/accessToken'");
+    const token = accessTokenText(row?.value);
+    return token === "" ? null : token;
+  } catch {
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
+function amount(value: unknown): number | null {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Included spend, its limit, and bonus spend from GetCurrentPeriodUsage. All three are cents on the wire.
+ * `totalSpend` adds the bonus on top of what was purchased, so it is not included spend.
+ */
+export function parseCursorPeriodUsage(raw: unknown): { cycleSpendUsd: number | null; cycleLimitUsd: number | null; cycleBonusUsd: number | null } {
+  const plan = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as { planUsage?: unknown }).planUsage : null;
+  const usage =
+    plan !== null && typeof plan === "object" && !Array.isArray(plan) ? (plan as { includedSpend?: unknown; limit?: unknown; bonusSpend?: unknown }) : null;
+  const included = usage === null ? null : amount(usage.includedSpend);
+  const limit = usage === null ? null : amount(usage.limit);
+  const bonus = usage === null ? null : amount(usage.bonusSpend);
+  return {
+    cycleSpendUsd: included === null ? null : included / 100,
+    cycleLimitUsd: limit === null ? null : limit / 100,
+    cycleBonusUsd: bonus === null ? null : bonus / 100,
+  };
+}
+
+const EMPTY_DAY_KEYS = new Set(["startDate", "endDate", "aggregations", "totalCostCents"]);
+
+/**
+ * One GetAggregatedUsageEvents total. Tokens are the four fields added, never input alone.
+ * Null when the body is not that response.
+ */
+export function parseCursorAggregatedUsage(raw: unknown): { tokens: number; costCents: number | null } | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const body = raw as Record<string, unknown>;
+  if (typeof body.code === "string" || typeof body.message === "string") return null;
+  const fields = ["totalInputTokens", "totalOutputTokens", "totalCacheWriteTokens", "totalCacheReadTokens"] as const;
+  const fieldsMissing = fields.every((field) => body[field] === undefined);
+  // Connect proto3 omits zero scalars, so a day with no calls is `{}`, `{ startDate }`, or `{ aggregations: [] }`.
+  const protoEmpty =
+    fieldsMissing && Object.keys(body).every((key) => EMPTY_DAY_KEYS.has(key)) && (body.aggregations === undefined || Array.isArray(body.aggregations));
+  if (fieldsMissing && !protoEmpty) return null;
+  const cost = amount(body.totalCostCents);
+  return { tokens: fields.reduce((sum, field) => sum + (amount(body[field]) ?? 0), 0), costCents: cost ?? (protoEmpty ? 0 : null) };
+}
+
+function cursorApi(token: string, method: string, body: Record<string, unknown> = {}): Record<string, unknown> | null {
   const limit = stepLimit(20_000);
   if (limit === null) return null;
   const res = runSync(
@@ -226,7 +320,7 @@ function cursorApi(token: string, method: string): Record<string, unknown> | nul
       "-H",
       "Connect-Protocol-Version: 1",
       "-d",
-      "{}",
+      JSON.stringify(body),
     ],
     { encoding: "utf8", timeout: limit, windowsHide: true },
   );
@@ -244,19 +338,13 @@ function cursor(device: string): TeamAccount {
   const signedOut = card("Pro+", device, [], {
     no_reading: "Cursor's saved sign-in has expired, so what is left of the plan cannot be read. Sign in to Cursor again.",
   });
-  const file = cursorAuthFile();
-  if (file === null) return signedOut;
-  let token = "";
-  try {
-    token = (JSON.parse(readFileSync(file, "utf8")) as { accessToken?: string }).accessToken ?? "";
-  } catch {
-    return signedOut;
-  }
-  if (token === "") return signedOut;
+  const token = cursorAccessToken();
+  if (token === null) return signedOut;
   const usage = cursorApi(token, "GetCurrentPeriodUsage");
   if (usage === null) return signedOut;
   const planUsage = (usage.planUsage ?? {}) as {
     includedSpend?: number;
+    bonusSpend?: number;
     limit?: number;
     autoPercentUsed?: number;
     apiPercentUsed?: number;
@@ -269,11 +357,35 @@ function cursor(device: string): TeamAccount {
   const windows: Window[] = [];
   if (Number.isFinite(planUsage.autoPercentUsed)) windows.push(meter("auto", planUsage.autoPercentUsed ?? 0, resets, windows.length === 0));
   if (Number.isFinite(planUsage.apiPercentUsed)) windows.push(meter("API", planUsage.apiPercentUsed ?? 0, resets, windows.length === 0));
+  const period = parseCursorPeriodUsage(usage);
+  const aggregate = cursorAggregate(token, Date.now());
   cursorAt = Date.now();
   cursorCache = card(planInfo.planName || "Pro+", device, windows, {
     no_reading: windows.length === 0 ? "Cursor did not return a limit." : null,
   });
+  cursorCache.cycle_spend_usd = period.cycleSpendUsd;
+  cursorCache.cycle_limit_usd = period.cycleLimitUsd;
+  cursorCache.cycle_bonus_usd = period.cycleBonusUsd;
+  if (aggregate !== null) {
+    cursorCache.usage = aggregate.usage;
+    cursorCache.spend_usd = aggregate.spendUsd;
+    cursorCache.spend_30d_usd = aggregate.spend30dUsd;
+  }
   return cursorCache;
+}
+
+/** Today, 7d, 30d, and 90d on the same UTC day boundaries as the matrix. Null if any window does not answer. */
+function cursorAggregate(token: string, now: number): { usage: Usage; spendUsd: Share; spend30dUsd: number | null } | null {
+  const starts = periodStartMs(now);
+  const usage: Usage = { today: 0, "7d": 0, "30d": 0, "90d": 0 };
+  const spendUsd: Share = { today: null, "7d": null, "30d": null, "90d": null };
+  for (const period of ["today", "7d", "30d", "90d"] as const) {
+    const parsed = parseCursorAggregatedUsage(cursorApi(token, "GetAggregatedUsageEvents", { startDate: String(starts[period]) }));
+    if (parsed === null) return null;
+    usage[period] = parsed.tokens;
+    spendUsd[period] = parsed.costCents === null ? null : parsed.costCents / 100;
+  }
+  return { usage, spendUsd, spend30dUsd: spendUsd["30d"] };
 }
 
 interface QuotaModel {
@@ -1103,13 +1215,21 @@ function withDevice(devices: string[], device: string): string[] {
  * series, so the table shows the en dash. `aliases` are other names the machine's
  * own ai-usage reports under (its OS hostname), so its row is not listed twice.
  */
+/** A BB machine id. A label such as a team row's stale id is not one. */
+function bbHostId(id: string): boolean {
+  return /^host_[a-z0-9]+$/.test(id);
+}
+
 export function machineInMatrix(report: Report, hostName: string, user: string, deviceId: string, aliases: string[] = []): void {
   const hostKeys = new Set([hostName, ...aliases].map((name) => name.toLowerCase()).filter((name) => name !== ""));
-  const known = report.team.matrix.rows.find((row) => {
+  const sameId = report.team.matrix.rows.find((row) => row.device_id === deviceId);
+  const known = sameId ?? report.team.matrix.rows.find((row) => {
+    // Two machines can share a host name. A row that already belongs to one of them is not reused.
+    if (bbHostId(row.device_id) && row.device_id !== deviceId) return false;
     const device = row.device.toLowerCase();
     const at = device.lastIndexOf("@");
     const hostPart = at === -1 ? device : device.slice(at + 1);
-    return hostKeys.has(hostPart) || row.device_id === deviceId;
+    return hostKeys.has(hostPart);
   });
   if (known !== undefined) {
     known.device_id = deviceId;
@@ -1131,7 +1251,7 @@ export function machineInMatrix(report: Report, hostName: string, user: string, 
 /**
  * Copilot and Cursor get a column even before token counts arrive. Every Copilot
  * seat shares that one column; a second account does not add another. Cursor's
- * numbers come from composer rows, not from Burn. Antigravity is not an empty
+ * Burn counts and composer rows share that column. Antigravity is not an empty
  * seat: a Gravity column with no counted tokens would be only dashes.
  */
 function seatInMatrix(report: Report, provider: string, name: string, state: string): void {
@@ -1189,7 +1309,7 @@ function isEmailName(s: string): boolean {
  * Whether two account names are one login: equal, or a bare login and the email with that local part.
  * Two addresses match only when they are equal, so a@x.com and a@y.com are different logins.
  */
-function sameLoginName(a: string, b: string): boolean {
+export function sameLoginName(a: string, b: string): boolean {
   const x = a.trim().toLowerCase();
   const y = b.trim().toLowerCase();
   if (x === "" || y === "") return false;
@@ -1200,7 +1320,7 @@ function sameLoginName(a: string, b: string): boolean {
 }
 
 /** Two different email addresses are two logins, even when their quota numbers match. */
-function distinctEmailLogins(a: string, b: string): boolean {
+export function distinctEmailLogins(a: string, b: string): boolean {
   const x = a.trim().toLowerCase();
   const y = b.trim().toLowerCase();
   return isEmailName(x) && isEmailName(y) && x !== y;
@@ -1321,6 +1441,12 @@ export interface HostLogin {
   name: string;
   plan: string | null;
   windows: { name: string; percentUsed: number; resetsAt: string | null }[];
+  usage?: Usage;
+  cycle_spend_usd?: number | null;
+  cycle_limit_usd?: number | null;
+  cycle_bonus_usd?: number | null;
+  spend_30d_usd?: number | null;
+  spend_usd?: Share | null;
 }
 
 const PERIODS = ["today", "7d", "30d", "90d"] as const;
@@ -1401,14 +1527,44 @@ function asLogin(provider: string, account: TeamAccount): HostLogin {
     name: account.name,
     plan: account.plan,
     windows: (account.quota?.windows ?? []).map((window) => ({ name: window.name, percentUsed: window.percent, resetsAt: window.resets_at })),
+    ...(account.spend_30d_usd !== undefined || account.spend_usd !== undefined ? { usage: account.usage } : {}),
+    ...(account.spend_30d_usd !== undefined ? { spend_30d_usd: account.spend_30d_usd } : {}),
+    ...(account.spend_usd !== undefined ? { spend_usd: account.spend_usd } : {}),
+    ...(account.cycle_spend_usd !== undefined ? { cycle_spend_usd: account.cycle_spend_usd } : {}),
+    ...(account.cycle_limit_usd !== undefined ? { cycle_limit_usd: account.cycle_limit_usd } : {}),
+    ...(account.cycle_bonus_usd !== undefined ? { cycle_bonus_usd: account.cycle_bonus_usd } : {}),
   };
+}
+
+function copyCursorAccount(
+  account: TeamAccount,
+  provider: {
+    usage?: Usage;
+    cycleSpendUsd?: number | null;
+    cycleLimitUsd?: number | null;
+    cycleBonusUsd?: number | null;
+    spend30dUsd?: number | null;
+    spendUsd?: Share | null;
+  },
+): void {
+  if (provider.usage !== undefined) account.usage = { today: provider.usage.today, "7d": provider.usage["7d"], "30d": provider.usage["30d"], "90d": provider.usage["90d"] };
+  if (provider.cycleSpendUsd !== undefined) account.cycle_spend_usd = provider.cycleSpendUsd;
+  if (provider.cycleLimitUsd !== undefined) account.cycle_limit_usd = provider.cycleLimitUsd;
+  if (provider.cycleBonusUsd !== undefined) account.cycle_bonus_usd = provider.cycleBonusUsd;
+  if (provider.spend30dUsd !== undefined) account.spend_30d_usd = provider.spend30dUsd;
+  if (provider.spendUsd !== undefined) {
+    account.spend_usd =
+      provider.spendUsd === null
+        ? null
+        : { today: provider.spendUsd.today, "7d": provider.spendUsd["7d"], "30d": provider.spendUsd["30d"], "90d": provider.spendUsd["90d"] };
+  }
 }
 
 /** Cursor and Gravity logins on this machine. A signed-out install is not a login. */
 export function quotaLogins(): HostLogin[] {
   const device = os.hostname();
   const out: HostLogin[] = [];
-  if (cursorAuthFile() !== null) {
+  if (cursorAccessToken() !== null) {
     const account = cursor(device);
     if ((account.quota?.windows.length ?? 0) > 0) out.push(asLogin("cursor", account));
   }
@@ -1433,17 +1589,39 @@ function hostOf(name: string): string {
  * With `measuredAt`, the reading is an earlier one kept for a machine that is offline or whose live
  * reading failed. Its device says when it was last seen, and its logins are marked stale with that
  * time. Each login keeps whichever quota was read last, so a snapshot never replaces a newer reading.
+ *
+ * A provider's `observedAt` is when its own cache was fetched. That time is the login's, not the
+ * machine's: a stale cache on an online machine does not mark the machine offline, and it does not
+ * count as read now. A cache ten minutes old or more is stale. On a tie between two stale readings,
+ * the card already shown stays, so a forecast and a window past its reset stay with it.
  */
 export function mergeMeasured(
   report: Report,
-  measured: { hostName: string; user: string; providers: { provider: string; name: string; plan: string | null; windows: { name: string; percentUsed: number; resetsAt: string | null }[]; profile?: string }[] },
+  measured: {
+    hostName: string;
+    user: string;
+    providers: {
+      provider: string;
+      name: string;
+      plan: string | null;
+      windows: { name: string; percentUsed: number; resetsAt: string | null }[];
+      profile?: string;
+      usage?: Usage;
+      cycleSpendUsd?: number | null;
+      cycleLimitUsd?: number | null;
+      cycleBonusUsd?: number | null;
+      spend30dUsd?: number | null;
+      spendUsd?: Share | null;
+      observedAt?: string;
+    }[];
+  },
   options: { measuredAt?: number; aliases?: string[] } = {},
 ): void {
   const deviceName = measured.hostName;
-  const stale = options.measuredAt !== undefined && Number.isFinite(options.measuredAt);
-  const at = stale ? options.measuredAt! : 0;
-  const seenAt = stale ? new Date(at).toISOString() : null;
-  const ageSeconds = stale ? Math.max(0, Math.round((Date.now() - at) / 1000)) : 0;
+  const snapStale = options.measuredAt !== undefined && Number.isFinite(options.measuredAt);
+  const snapAt = snapStale ? options.measuredAt! : 0;
+  const seenAt = snapStale ? new Date(snapAt).toISOString() : null;
+  const ageSeconds = snapStale ? Math.max(0, Math.round((Date.now() - snapAt) / 1000)) : 0;
   const names = new Set([deviceName, ...(options.aliases ?? [])].map((name) => name.toLowerCase()).filter((name) => name !== ""));
   const known = report.team.devices.find((d) => names.has(hostOf(d.name)) || names.has((d.label ?? "").toLowerCase()));
   if (known === undefined) {
@@ -1458,17 +1636,18 @@ export function mergeMeasured(
       age_seconds: ageSeconds,
       error: null,
       silent: false,
-      old: stale,
+      old: snapStale,
       usage: emptyUsage(),
       burn: null,
-      note: stale ? `${measured.user}, last seen ${seenAt}` : measured.user,
+      note: snapStale ? `${measured.user}, last seen ${seenAt}` : measured.user,
       pooled: [],
     });
-  } else if (stale) {
-    // The report's own device keeps its newer reading; only one older than the snapshot is marked.
+  } else if (snapStale) {
+    // An offline snapshot is old even when this report already has a later collected_at.
+    // That later time, age, and note stay; only an older or missing time is replaced.
+    known.old = true;
     const reported = Date.parse(known.collected_at ?? "");
-    if (!Number.isFinite(reported) || reported < at) {
-      known.old = true;
+    if (!Number.isFinite(reported) || reported < snapAt) {
       known.collected_at = seenAt!;
       known.age_seconds = ageSeconds;
       known.note = `${measured.user}, last seen ${seenAt}`;
@@ -1482,17 +1661,28 @@ export function mergeMeasured(
     if (provider.name.trim() === "") continue;
     // A stale reading's window whose reset has passed says nothing now; a live reading keeps every window it reports.
     const now = Date.now();
-    const current = provider.windows.filter((w) => !(stale && expired(w.resetsAt, now)));
-    const windows = current.map((w, i) => meter(w.name, w.percentUsed, w.resetsAt, i === 0));
+    const parsedObserved = provider.observedAt !== undefined ? Date.parse(provider.observedAt) : NaN;
+    const hasObserved = Number.isFinite(parsedObserved);
+    const incomingAt = hasObserved ? (snapStale ? Math.min(parsedObserved, snapAt) : parsedObserved) : snapStale ? snapAt : now;
+    const providerStale = snapStale || (hasObserved && now - incomingAt >= 10 * 60_000);
+    const providerSeenAt = new Date(incomingAt).toISOString();
+    const providerAgeSeconds = Math.max(0, Math.round((now - incomingAt) / 1000));
+    const current = provider.windows.filter((w) => !(providerStale && expired(w.resetsAt, now)));
+    const claudeMain = provider.provider === "claude" && current.some((w) => w.name === "7d");
+    const windows = current.map((w, i) => meter(w.name, w.percentUsed, w.resetsAt, claudeMain ? w.name === "7d" : i === 0));
     // Every window of a stale reading has reset: that login has nothing to show, so it adds no card.
-    const allExpired = stale && provider.windows.length > 0 && windows.length === 0;
+    const allExpired = providerStale && provider.windows.length > 0 && windows.length === 0;
     const account = card(provider.name, shownOn, windows, {
       plan: provider.plan,
       no_reading: windows.length === 0 ? "Signed in. No limit reading yet." : null,
     });
+    copyCursorAccount(account, provider);
     // A second Copilot seat is named for its key, so it is not mistaken for the default login.
     if (provider.profile !== undefined) account.label = `${provider.name} (gh-${provider.profile})`;
-    if (stale && account.quota !== null) account.quota = withStale({ ...account.quota, stale: true, age_seconds: ageSeconds, observed_at: seenAt! });
+    if (account.quota !== null && (providerStale || hasObserved)) {
+      account.quota = { ...account.quota, stale: providerStale, age_seconds: providerAgeSeconds, observed_at: providerSeenAt };
+      if (providerStale) account.quota = withStale(account.quota);
+    }
     const remember = () => {
       if (windows.length === 0) return;
       seatInMatrix(report, provider.provider, account.name, account.state);
@@ -1536,13 +1726,14 @@ export function mergeMeasured(
       foldCost(report, provider.provider, provider.name, previous);
     }
     if (provider.name !== existing.name) foldCost(report, provider.provider, existing.name, provider.name);
-    // The freshest reading wins: a live one is read now, a snapshot when it was taken. On a tie, live beats stale.
-    const incomingAt = stale ? at : Date.now();
+    // The freshest cache or snapshot wins. A reading with no time of its own is now when live, and when the snapshot was taken when not.
     const parsed = Date.parse(existing.quota?.observed_at ?? "");
     const existingAt = Number.isFinite(parsed) ? parsed : -Infinity;
-    const wins = windows.length > 0 && (incomingAt > existingAt || (incomingAt === existingAt && !stale && existing.quota?.stale === true));
+    const wins = windows.length > 0 && (incomingAt > existingAt || (incomingAt === existingAt && !providerStale && existing.quota?.stale === true));
     const unchanged = windows.length > 0 && sameQuota(provider.plan, windows, existing);
+    const sameStale = incomingAt === existingAt && providerStale && existing.quota?.stale === true;
     if (wins && account.quota !== null) {
+      copyCursorAccount(existing, provider);
       if (unchanged && existing.quota !== null) {
         // The same numbers, read later: keep the windows, take the newer time and its stale marks.
         existing.quota = withStale({ ...existing.quota, observed_at: account.quota.observed_at, age_seconds: account.quota.age_seconds, stale: account.quota.stale, device: account.quota.device });
@@ -1551,8 +1742,9 @@ export function mergeMeasured(
         existing.plan = account.plan ?? existing.plan;
         existing.state = stateOfWindows(existing.quota.windows, account.state);
       }
-    } else if (windows.length > 0 && account.quota !== null && existing.quota !== null) {
+    } else if (windows.length > 0 && account.quota !== null && existing.quota !== null && !sameStale && !(hasObserved && incomingAt < existingAt)) {
       // An older reading keeps the newer numbers; it still adds the windows the newer one does not report.
+      // A cache older than the card, and a second stale reading at the same time, leave that card as it is.
       existing.quota = unionQuota(existing.quota, account.quota, now);
       existing.state = stateOfWindows(existing.quota.windows, existing.state);
     }

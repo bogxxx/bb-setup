@@ -6,6 +6,7 @@ import {
   experimental_sanitizeInheritedChildProcessEnv,
 } from "@get-bb/plugin-sdk/host";
 import { hostContract, hostSignals } from "./src/contract.js";
+import { readCursorConversationUsage } from "./src/cursor-events.js";
 import { cleanEnv, standardDirs } from "./src/env.js";
 import { install, probe, relays, runCommand, type Machine } from "./src/host-impl.js";
 import { measureUsage } from "./src/measure.js";
@@ -33,6 +34,7 @@ export default experimental_defineHostEntry({
     run: async (input, context) => runCommand(machine(context.experimental_paths.tempDir), input, context.signal),
     relay: async (input, context) => relays(machine(context.experimental_paths.tempDir), input.bin, input.aiHome),
     extras: async () => measureUsage(),
+    cursorEvents: async (input) => readCursorConversationUsage(input.now),
     install: async (input, context) => {
       // The call itself keeps the worker; the lease covers the few seconds
       // between the script's end and the reply.
