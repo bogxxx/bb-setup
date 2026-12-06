@@ -89,7 +89,7 @@ If every review provider is out of quota or unavailable, say the review did not 
 
 ## In-process fallback
 
-If you run in-process (Agent tool subagents, with no BB `spawn` tool), subagents cannot message their siblings. You are the relay. Pass the reviewer's findings to the same worker with SendMessage, which resumes it with its transcript. Do not start a new worker while SendMessage can resume it. If the subagent cannot be resumed, say a fresh worker loses its context, then start it with the findings. Do not ask first. Send the worker's `FIXED round N` or `BLOCKED` reply back to the reviewer for re-review, at most two rounds. Then report what remains.
+This applies only outside BB; in BB the Agent tool is disabled. If you run in-process (Agent tool subagents, with no BB `spawn` tool), subagents cannot message their siblings. You are the relay. Pass the reviewer's findings to the same worker with SendMessage, which resumes it with its transcript. Do not start a new worker while SendMessage can resume it. If the subagent cannot be resumed, say a fresh worker loses its context, then start it with the findings. Do not ask first. Send the worker's `FIXED round N` or `BLOCKED` reply back to the reviewer for re-review, at most two rounds. Then report what remains.
 
 ## Archgate
 

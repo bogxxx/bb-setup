@@ -86,7 +86,7 @@ If the CLI or `.archgate/` is missing, say so, continue under the project's othe
 
 1. Compare actual workspace state against the contract.
 2. Choose the next independent work batch with the greatest expected progress.
-3. Delegate it through the `task` tool to the agents below.
+3. Delegate it to the agents below: in a BB thread with `spawn`, or `bb plugin run role-picker spawn` when the tool is missing (`task` is disabled in BB); outside BB through the `task` tool.
 4. Inspect the actual changes, outputs and failures yourself, and run verification.
 5. Integrate: send discrepancies and failures back to a worker with exact evidence.
 6. Continue until verified or genuinely blocked.
@@ -127,7 +127,7 @@ Do not poll. bb wakes you with a `[bb system] @thread:<id> completed` message wh
 2. Spawn `review` with `spawn`, and set `worker` to the contribute thread id. The review stays inside Copilot: the tool runs the Copilot `reviewer` agent on Opus 5.5, a different vendor from the GPT worker, and sends the loop protocol with the reviewer's prompt. Copilot work is never sent to another provider. If the reviewer stops on a quota, the tool messages you that no reviewer is left. Do not ask the user. Continue. Commit and propagate on the worker's verification, and say that independent review did not run. Otherwise the reviewer messages the worker itself, so you do not relay. End your turn.
 3. Act on the reviewer only: when bb wakes you for it, read `bb thread output <reviewer>`. A wake-up from the worker's fix round (`FIXED round N` or `BLOCKED`) while the reviewer still runs needs no action; end your turn again. `CLEAN` passes. `ESCALATE` means two rounds are used up or the worker is `BLOCKED`. Tell the same worker to fix the remaining findings. Do not ask the user whether to continue.
 
-In-process, with `task` subagents (no BB `spawn`):
+In-process, outside BB, with `task` subagents (no BB `spawn`; `task` is disabled in BB):
 
 1. Delegate `worker` first and read its report. Then delegate `reviewer` with the diff, the requirements, and the governing ADRs.
 2. In Copilot, `task` subagents cannot message a sibling. You are the relay. The reviewer returns `CLEAN`, or a report that starts with `REVIEW round N/2` and lists the findings.

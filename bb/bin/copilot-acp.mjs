@@ -257,6 +257,6 @@ function launch(argv) {
 }
 
 const argv = process.argv.slice(2);
-if (argv[0] === "--list-models") await printModels(argv.includes("--refresh"));
+if (argv.includes("--list-models")) await printModels(argv.includes("--refresh"));
 else if (argv[0] === "--print-args") console.log(JSON.stringify(launchArgs(argv.slice(1))));
 else launch(argv);

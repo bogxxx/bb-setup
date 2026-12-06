@@ -4,7 +4,7 @@ Call `role_choice` before development work.
 
 Regular is the default thread: it does the work in this session and may use any agents or tools it needs.
 
-Orchestrator follows `~/.claude/agents/orchestrator.md`. Opus 5.5 (`claude-opus-5-5`) leads and plans. Haiku 5.5 (`claude-haiku-5-5`) explores and implements. In-process Agent tool subagents are only `explorer`, `planner`, and `worker`. In BB, the `spawn` tool takes `explore`, `contribute`, `plan`, and `review`.
+Orchestrator follows `~/.claude/agents/orchestrator.md`. Opus 5.5 (`claude-opus-5-5`) leads and plans. Haiku 5.5 (`claude-haiku-5-5`) explores and implements. In BB, provider-native subagents are off: delegate only with the `spawn` tool (`explore`, `contribute`, `plan`, `review`). Outside BB, in-process Agent tool subagents are only `explorer`, `planner`, and `worker`.
 
 Prompt generator follows `~/.claude/agents/interviewer.md`. Opus 5.5 (`claude-opus-5-5`) leads; it interviews the user and spawns only `explore`, and it writes a prompt for an Orchestrator thread without editing.
 

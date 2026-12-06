@@ -49,26 +49,34 @@ describe('archived toggle', () => {
     }
   });
 
-  test('three concurrent toggles flip the state once', async () => {
+  test('three concurrent toggles run in order: flip, flip back, flip', async () => {
     const list = fakeThreadList(['active']);
-    await Promise.all([toggleArchived(list.fetcher), toggleArchived(list.fetcher), toggleArchived(list.fetcher)]);
+    const results = await Promise.all([toggleArchived(list.fetcher), toggleArchived(list.fetcher), toggleArchived(list.fetcher)]);
+    expect(results).toEqual([true, false, true]);
     expect(list.current()).toEqual(['active', 'archived']);
+    const read = '/api/v1/plugins/thread-list/rpc/listPreferences';
+    const write = '/api/v1/plugins/thread-list/rpc/setPreference';
+    expect(list.urls).toEqual([read, write, read, write, read, write]);
   });
 
-  test('a failed toggle does not block the next one', async () => {
+  test('a failed write between two toggles leaves the state intact and does not wedge the chain', async () => {
     const list = fakeThreadList(['active']);
-    let failNextWrite = true;
+    let writes = 0;
     const fetcher: typeof list.fetcher = (url, init) => {
-      if (url.endsWith('/setPreference') && failNextWrite) {
-        failNextWrite = false;
+      if (url.endsWith('/setPreference') && ++writes === 2) {
         return Promise.resolve(Response.json({ ok: false, error: { message: 'busy' } }, { status: 503 }));
       }
       return list.fetcher(url, init);
     };
-    const first = toggleArchived(fetcher);
-    const second = toggleArchived(fetcher);
-    await expect(first).rejects.toThrow('busy');
-    expect(await second).toBe(true);
-    expect(list.current()).toEqual(['active', 'archived']);
+    const settled = await Promise.allSettled([
+      toggleArchived(fetcher),
+      toggleArchived(fetcher),
+      toggleArchived(fetcher),
+    ]);
+    expect(settled[0]).toEqual({ status: 'fulfilled', value: true });
+    expect(settled[1].status).toBe('rejected');
+    expect(((settled[1] as PromiseRejectedResult).reason as Error).message).toBe('busy');
+    expect(settled[2]).toEqual({ status: 'fulfilled', value: false });
+    expect(list.current()).toEqual(['active']);
   });
 });

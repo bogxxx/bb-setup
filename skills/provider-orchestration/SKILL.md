@@ -92,7 +92,7 @@ The reviewer tools are view, grep, glob, skill, bash, and powershell. Its shell 
 
 ## Claude Code (`claude-code`)
 
-Orchestrator: `~/.claude/agents/orchestrator.md`. In BB it calls the `spawn` tool with `explore`, `contribute`, `plan`, and `review`. Its in-process Agent tool subagents are `explorer`, `planner`, and `worker` from `~/.claude/agents`.
+Orchestrator: `~/.claude/agents/orchestrator.md`. In BB it calls the `spawn` tool with `explore`, `contribute`, `plan`, and `review`. Its in-process Agent tool subagents are `explorer`, `planner`, and `worker` from `~/.claude/agents` (outside BB only; BB disables native subagents).
 
 Confirmed catalog ids. Effort: orchestrator and interviewer `medium`; explorer and worker `high`; the in-process planner inherits the session's effort. In BB, `spawn plan` runs at the orchestrator's effort, fitted to the model (`medium` when that cannot be read).
 

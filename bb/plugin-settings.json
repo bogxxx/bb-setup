@@ -1,9 +1,13 @@
 {
   "provider-acp": {
-    "customAgents": "[{\"id\":\"github-copilot-cli\",\"displayName\":\"GitHub Copilot\",\"command\":\"copilot-acp\",\"args\":[],\"env\":{},\"modelCli\":{\"listArgs\":[\"--list-models\"],\"selectFlag\":\"--model\",\"primaryModels\":[]}},{\"id\":\"github-copilot-sopra\",\"displayName\":\"GitHub Copilot (SopraSteria)\",\"command\":\"copilot-acp-sopra\",\"args\":[],\"env\":{},\"modelCli\":{\"listArgs\":[\"--list-models\"],\"selectFlag\":\"--model\",\"primaryModels\":[]}},{\"id\":\"antigravity\",\"displayName\":\"Gravity\",\"command\":\"agy\",\"args\":[\"acp\"],\"env\":{}}]"
+    "customAgents": "[{\"id\":\"github-copilot-cli\",\"displayName\":\"GitHub Copilot\",\"command\":\"copilot-acp\",\"args\":[\"--excluded-tools\",\"task\"],\"env\":{},\"modelCli\":{\"listArgs\":[\"--list-models\"],\"selectFlag\":\"--model\",\"primaryModels\":[]}},{\"id\":\"github-copilot-sopra\",\"displayName\":\"GitHub Copilot (SopraSteria)\",\"command\":\"copilot-acp-sopra\",\"args\":[\"--excluded-tools\",\"task\"],\"env\":{},\"modelCli\":{\"listArgs\":[\"--list-models\"],\"selectFlag\":\"--model\",\"primaryModels\":[]}},{\"id\":\"antigravity\",\"displayName\":\"Gravity\",\"command\":\"agy\",\"args\":[\"acp\"],\"env\":{}}]"
   },
   "provider-claude-code": {
+    "subagentsDisabled": true,
     "sandboxEnabled": false
+  },
+  "provider-codex": {
+    "subagentsDisabled": true
   },
   "push-notifications": {
     "childLevel": "muted"
