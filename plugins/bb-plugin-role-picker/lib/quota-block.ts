@@ -18,10 +18,16 @@ export function isAccountFailureText(text: string): boolean {
 /**
  * A reviewer or planner whose thread.start names a model the provider does not accept. It is refused
  * before any turn runs, e.g. system/error {code:"thread_command_failed", detail:"Unknown model ID: <model>"}
- * (thr_8skupecekb). The gap after "model" is at most three whitespace-separated tokens, so it cannot run into the next sentence.
+ * (thr_8skupecekb).
+ * Matches "unknown model", "invalid model", "unsupported model", or "model" (optionally "model id"),
+ * then ":" or whitespace, then at most one model id, then "(is) not (found|supported|available)".
+ * A model id is a quoted token (plain or JSON-escaped, no whitespace, commas or braces), or an unquoted
+ * token that ends in a letter or digit and contains a digit, hyphen or slash, so plain words such as
+ * "binary" or "server" are not ids. Nothing crosses a space-separated word that is not an id, so a
+ * sentence like "model binary not found" or a JSON row with "model session" does not match.
  */
 export function isModelRefusalText(text: string): boolean {
-  return /unknown model|invalid model|unsupported model|\bmodel\b(?:\s+\S+){1,3}\s+(?:is\s+)?not\s+(?:found|supported|available)\b/i.test(text);
+  return /unknown model|invalid model|unsupported model|\bmodel(?:\s+id)?(?:\s*:\s*|\s+)(?:(?:\\?"[^\s,{}"\\]+\\?"|(?=[a-z0-9._\/-]*[-\/0-9])[a-z0-9](?:[a-z0-9._\/-]*[a-z0-9])?)\s+)?(?:is\s+)?not\s+(?:found|supported|available)\b/i.test(text);
 }
 
 export type QuotaBlock = { until: number; setAt: number };

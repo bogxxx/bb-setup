@@ -25,11 +25,40 @@ describe("isModelRefusalText", () => {
     expect(isModelRefusalText("model gemini-4-neon not found")).toBe(true);
   });
 
+  test("a bare model refusal with no id, or a colon-delimited one, is a model refusal", () => {
+    expect(isModelRefusalText("model not found")).toBe(true);
+    expect(isModelRefusalText("model not supported")).toBe(true);
+    expect(isModelRefusalText("model not available")).toBe(true);
+    expect(isModelRefusalText("model is not supported")).toBe(true);
+    expect(isModelRefusalText("model: gemini-3.8-flash is not supported")).toBe(true);
+    expect(isModelRefusalText("model id: gemini-4-neon is not supported")).toBe(true);
+    expect(isModelRefusalText("model gemini-3.8-flash is not supported")).toBe(true);
+  });
+
+  test("a quoted model id, plain or JSON-escaped, is a model refusal", () => {
+    expect(isModelRefusalText('model "gemini-4-neon" is not supported')).toBe(true);
+    expect(isModelRefusalText(JSON.stringify({ detail: 'model "gemini-4-neon" is not supported' }))).toBe(true);
+  });
+
   test("a connection error, a rate limit, an empty text and the Copilot refusal are not", () => {
     expect(isModelRefusalText("connection reset")).toBe(false);
     expect(isModelRefusalText("429 rate limit exceeded")).toBe(false);
     expect(isModelRefusalText("")).toBe(false);
     expect(isModelRefusalText(REFUSAL)).toBe(false);
+  });
+
+  test("a JSON row whose model field is followed by an unrelated not-found is not a refusal", () => {
+    const row = JSON.stringify({ code: "thread_command_failed", message: "Failed to start model session", detail: "binary not found" });
+    expect(isModelRefusalText(row)).toBe(false);
+  });
+
+  test("a sentence that mentions a model and an unrelated not-available is not a refusal", () => {
+    expect(isModelRefusalText("Failed to reach model server. Service is not available")).toBe(false);
+    expect(isModelRefusalText("Request to model failed: endpoint not available")).toBe(false);
+    expect(isModelRefusalText("The model timed out; service is not available")).toBe(false);
+    expect(isModelRefusalText("model API key is not found")).toBe(false);
+    expect(isModelRefusalText("model binary not found")).toBe(false);
+    expect(isModelRefusalText("model response is not available")).toBe(false);
   });
 });
 
@@ -177,6 +206,27 @@ describe("a review whose model the provider refuses at start", () => {
 
     expect(env.kv.get(blockKey("acp-antigravity", "gemini-4-neon"))).toBeDefined();
     expect(env.kv.has("review:thr_next1")).toBe(true);
+  });
+
+  test("an unrelated start failure that mentions a model does not block it or move the review", async () => {
+    const env = fakeBb([{ data: { code: "thread_command_failed", message: "Failed to start model session", detail: "binary not found" } }]);
+    await plugin(env.bb);
+    env.kv.set("review:thr_flaky", {
+      orchestratorId: "thr_orch",
+      worker: "thr_worker",
+      body: "review it",
+      chain: reviewChain("claude-code"),
+      index: 0,
+      projectId: "proj_1",
+      environmentId: null,
+    });
+
+    await env.handlers.get("thread.failed")!({ thread: { id: "thr_flaky" }, error: null });
+
+    expect(env.kv.has("review:thr_flaky")).toBe(true);
+    expect(env.kv.has(blockKey("acp-antigravity", "gemini-4-neon"))).toBe(false);
+    expect(env.spawned).toHaveLength(0);
+    expect(env.archived).toHaveLength(0);
   });
 });
 
