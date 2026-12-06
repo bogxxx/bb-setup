@@ -145,15 +145,23 @@ describe("usageSkip", () => {
   });
 
   test("a used-up window labelled with a model skips only that model", () => {
+    const neon = { status: "ok", windows: [{ label: "Gemini 4 Neon weekly", usedPercent: 100 }] };
+    expect(usageSkip(neon, true, "gemini-4-neon")).toBe("usage report says a window is used up");
+    expect(usageSkip(neon, true, "gemini-3.8-flash")).toBeNull();
+    expect(usageSkip(neon, true)).toBe("usage report says a window is used up");
+  });
+
+  // Regression guard for keeping "argon" in FAMILY_WORDS: the meter still reports Argon windows.
+  // Without that family word this window would count as account-wide and skip Neon and Flash.
+  test("a stale used-up Argon window does not skip Neon or Flash", () => {
     const argon = { status: "ok", windows: [{ label: "Gemini 4 Argon weekly", usedPercent: 100 }] };
-    expect(usageSkip(argon, true, "gemini-4-argon")).toBe("usage report says a window is used up");
+    expect(usageSkip(argon, true, "gemini-4-neon")).toBeNull();
     expect(usageSkip(argon, true, "gemini-3.8-flash")).toBeNull();
-    expect(usageSkip(argon, true)).toBe("usage report says a window is used up");
   });
 
   test("a used-up window with no model in its label skips every model", () => {
     const weekly = { status: "ok", windows: [{ label: "Weekly", usedPercent: 100 }] };
-    expect(usageSkip(weekly, true, "gemini-4-argon")).toBe("usage report says a window is used up");
+    expect(usageSkip(weekly, true, "gemini-4-neon")).toBe("usage report says a window is used up");
     expect(usageSkip(weekly, true, "gemini-3.8-flash")).toBe("usage report says a window is used up");
   });
 });

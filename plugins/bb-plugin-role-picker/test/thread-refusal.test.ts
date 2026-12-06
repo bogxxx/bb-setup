@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import plugin, { reviewChain } from "../server";
-import { blockKey, isAccountFailureText } from "../lib/quota-block";
+import plugin, { planChain, reviewChain } from "../server";
+import { blockKey, isAccountFailureText, isModelRefusalText } from "../lib/quota-block";
 
 // The text a Copilot reviewer's thread.start refusal carries (thr_vpvx7acjn9).
 const REFUSAL =
@@ -14,6 +14,22 @@ describe("isAccountFailureText", () => {
   test("a rate limit or an empty text is not", () => {
     expect(isAccountFailureText("429 rate limit exceeded")).toBe(false);
     expect(isAccountFailureText("")).toBe(false);
+  });
+});
+
+describe("isModelRefusalText", () => {
+  test("an unknown or unsupported model at thread start is a model refusal", () => {
+    expect(isModelRefusalText("Unknown model ID: gemini-4-neon")).toBe(true);
+    expect(isModelRefusalText(JSON.stringify({ code: "thread_command_failed", message: "Command thread.start failed", detail: "Unknown model ID: gemini-4-neon" }))).toBe(true);
+    expect(isModelRefusalText("model gemini-3.8-flash is not supported")).toBe(true);
+    expect(isModelRefusalText("model gemini-4-neon not found")).toBe(true);
+  });
+
+  test("a connection error, a rate limit, an empty text and the Copilot refusal are not", () => {
+    expect(isModelRefusalText("connection reset")).toBe(false);
+    expect(isModelRefusalText("429 rate limit exceeded")).toBe(false);
+    expect(isModelRefusalText("")).toBe(false);
+    expect(isModelRefusalText(REFUSAL)).toBe(false);
   });
 });
 
@@ -108,5 +124,86 @@ describe("a reviewer refused at thread.start", () => {
     expect(env.kv.has("review:thr_flaky")).toBe(true);
     expect(env.spawned).toHaveLength(0);
     expect(env.archived).toHaveLength(0);
+  });
+});
+
+const UNKNOWN_NEON_ROW = {
+  code: "thread_command_failed",
+  message: "Command thread.start failed",
+  detail: "Unknown model ID: gemini-4-neon",
+};
+
+describe("a review whose model the provider refuses at start", () => {
+  test("an unknown-model start failure moves the review on with a model-scoped block", async () => {
+    const env = fakeBb([{ data: UNKNOWN_NEON_ROW }]);
+    await plugin(env.bb);
+    env.kv.set("review:thr_refused", {
+      orchestratorId: "thr_orch",
+      worker: "thr_worker",
+      body: "review it",
+      chain: reviewChain("claude-code"),
+      index: 0,
+      projectId: "proj_1",
+      environmentId: null,
+    });
+
+    await env.handlers.get("thread.failed")!({ thread: { id: "thr_refused" }, error: null });
+
+    expect(env.kv.get(blockKey("acp-antigravity", "gemini-4-neon"))).toBeDefined();
+    expect(env.kv.has(blockKey("acp-antigravity"))).toBe(false);
+    expect(env.kv.has("review:thr_refused")).toBe(false);
+    expect(env.archived).toEqual(["thr_refused"]);
+    expect(env.spawned[0]).toMatchObject({ providerId: "acp-github-copilot-cli", model: "gpt-6.1-sol-medium" });
+    expect(env.kv.has("review:thr_next1")).toBe(true);
+    expect(env.sent[0].threadId).toBe("thr_orch");
+    expect(env.sent[0].input[0].text).toContain("thr_next1");
+    expect(env.sent[0].input[0].text).toContain("refused");
+  });
+
+  test("a refusal in the thread's error text is read the same way", async () => {
+    const env = fakeBb([]);
+    await plugin(env.bb);
+    env.kv.set("review:thr_refused", {
+      orchestratorId: "thr_orch",
+      worker: "thr_worker",
+      body: "review it",
+      chain: reviewChain("claude-code"),
+      index: 0,
+      projectId: "proj_1",
+      environmentId: null,
+    });
+
+    await env.handlers.get("thread.failed")!({ thread: { id: "thr_refused" }, error: "Unknown model ID: gemini-4-neon" });
+
+    expect(env.kv.get(blockKey("acp-antigravity", "gemini-4-neon"))).toBeDefined();
+    expect(env.kv.has("review:thr_next1")).toBe(true);
+  });
+});
+
+describe("a plan whose model the provider refuses at start", () => {
+  test("an unknown-model start failure moves the plan on with a model-scoped block", async () => {
+    const env = fakeBb([{ data: UNKNOWN_NEON_ROW }]);
+    await plugin(env.bb);
+    env.kv.set("plan:thr_refused", {
+      kind: "plan",
+      orchestratorId: "thr_orch",
+      body: "plan it",
+      chain: planChain("acp-cursor"),
+      index: 0,
+      projectId: "proj_1",
+      environmentId: null,
+    });
+
+    await env.handlers.get("thread.failed")!({ thread: { id: "thr_refused" }, error: null });
+
+    expect(env.kv.get(blockKey("acp-cursor", "gemini-4-neon"))).toBeDefined();
+    expect(env.kv.has(blockKey("acp-cursor"))).toBe(false);
+    expect(env.spawned[0]).toMatchObject({
+      providerId: "acp-antigravity",
+      model: "gemini-4-neon",
+      sessionOptions: { mode: "plan" },
+    });
+    expect(env.kv.has("plan:thr_next1")).toBe(true);
+    expect(env.sent[0].input[0].text).toContain("The plan moved to thr_next1");
   });
 });

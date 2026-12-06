@@ -1,6 +1,6 @@
 ---
 name: provider-orchestration
-description: Route development work through the current provider's orchestrator, explorer, planner, and worker. Copilot reviews run on Opus 5.5. Claude reviews run on Gemini 4 Argon, Gemini 3.8 Flash, or the Cursor cantrip reviewer. Use for a task larger than a lookup or one-line edit, and when choosing models for Cursor, Claude Code, or GitHub Copilot.
+description: Route development work through the current provider's orchestrator, explorer, planner, and worker. Copilot reviews run on Opus 5.5. Claude reviews run on Gemini 4 Neon, Gemini 3.8 Flash, or the Cursor cantrip reviewer. Use for a task larger than a lookup or one-line edit, and when choosing models for Cursor, Claude Code, or GitHub Copilot.
 ---
 
 # Provider orchestration
@@ -27,7 +27,7 @@ The reviewer is always a different model family from the worker that wrote the c
 | --- | --- | --- |
 | Cursor | Grok 4.7 | Gemini Neon (`cantrip-review`) |
 | GitHub Copilot | GPT 6.1 Terra | Claude Opus 5.5 (`reviewer`) |
-| Claude Code | Claude Haiku 5.5 | Gemini 4 Argon (Antigravity) |
+| Claude Code | Claude Haiku 5.5 | Gemini 4 Neon (Antigravity) |
 
 ## Review loop (every provider)
 
@@ -104,9 +104,9 @@ Confirmed catalog ids. Effort: orchestrator and interviewer `medium`; explorer a
 | explorer | `claude-haiku-5-5` |
 | worker | `claude-haiku-5-5` |
 
-Opus and Haiku do not review Claude work. The review is Gemini 4 Argon (`gemini-4-argon` on Antigravity, provider `acp-antigravity`), with Gemini 3.8 Flash (`gemini-3.8-flash` on Antigravity) as a later step in the chain (see the order below). It is `cantrip-review` when the session is Cursor.
+Opus and Haiku do not review Claude work. The review is Gemini 4 Neon (`gemini-4-neon` on Antigravity, provider `acp-antigravity`), with Gemini 3.8 Flash (`gemini-3.8-flash` on Antigravity) as a later step in the chain (see the order below). It is `cantrip-review` when the session is Cursor.
 
-Spawn the review with the `spawn` tool, name `review`, and `worker` set to the contribute thread id. The tool sets provider `acp-antigravity`, model `gemini-4-argon`, and the orchestrator's reasoning level (passed through, since the catalog does not list Argon; `medium` when that cannot be read). It tries the reviewers in order (Argon, the Copilot `reviewer` on GPT 6.1 Sol, Gemini 3.8 Flash, then Cursor) and skips any model that is out of quota. Do not pass `--option agent=reviewer` (that is the Copilot persona, Opus 5.5), and do not run `bb thread spawn` for the review, because that skips the loop protocol. Allow at most two fix rounds (see Review loop).
+Spawn the review with the `spawn` tool, name `review`, and `worker` set to the contribute thread id. The tool sets provider `acp-antigravity`, model `gemini-4-neon`, and the orchestrator's reasoning level (fitted to Neon's catalog levels, low to xhigh; `medium` when that cannot be read). It tries the reviewers in order (Neon, the Copilot `reviewer` on GPT 6.1 Sol, Gemini 3.8 Flash, then Cursor) and skips any model that is out of quota. A model the provider refuses at thread start (an unknown model) is skipped the same way, blocked for that model only. Do not pass `--option agent=reviewer` (that is the Copilot persona, Opus 5.5), and do not run `bb thread spawn` for the review, because that skips the loop protocol. Allow at most two fix rounds (see Review loop).
 
 ## Effort in BB spawns
 
@@ -120,7 +120,7 @@ Not affected: the in-process Copilot planner (`-medium` in its agent file), the 
 
 Explore, plan, and implement with models from that provider's live catalog. Do not invent a model id. Follow the review rule: the reviewer's family must differ from the worker's.
 
-- Worker is not Gemini: review with Gemini 4 Argon, through the `spawn` tool with name `review` as in Claude Code.
+- Worker is not Gemini: review with Gemini 4 Neon, through the `spawn` tool with name `review` as in Claude Code.
 - Worker is Gemini, for example on Antigravity: the `spawn` tool with name `review` on an Antigravity parent uses the Copilot reviewer persona (provider `acp-github-copilot-cli`, model `claude-opus-5.5-medium`, reasoning level the orchestrator's, fitted to the model (`medium` when it cannot be read), `agent=reviewer`). Do not pass `--option agent=reviewer` yourself.
 
 The `spawn` tool maps `review` for Claude Code, GitHub Copilot, Cursor, and Antigravity parents. For any other parent, `spawn review` runs on the parent's own provider, which is the worker's family, so do not use it for review. Use `bb thread spawn` with the provider and options above, pass `--parent-self`, `--permission-mode full`, and `--parent-notifications stuck`, and write the loop protocol into the prompt yourself: the `REVIEW round` message to the worker, the two-round limit, and the `CLEAN` and `ESCALATE` endings. Say in the report that you did this.

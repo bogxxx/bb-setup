@@ -28,11 +28,11 @@ describe("quota blocks", () => {
 describe("block keys", () => {
   test("a provider key has no model, and a model key adds it", () => {
     expect(blockKey("acp-antigravity")).toBe("quota-blocked:acp-antigravity");
-    expect(blockKey("acp-antigravity", "gemini-4-argon")).toBe("quota-blocked:acp-antigravity:gemini-4-argon");
+    expect(blockKey("acp-antigravity", "gemini-4-neon")).toBe("quota-blocked:acp-antigravity:gemini-4-neon");
   });
 
   test("a reviewer's key is its model, or its agent file for Cursor", () => {
-    expect(reviewerModelKey({ providerId: "acp-antigravity", model: "gemini-4-argon" })).toBe("gemini-4-argon");
+    expect(reviewerModelKey({ providerId: "acp-antigravity", model: "gemini-4-neon" })).toBe("gemini-4-neon");
     expect(reviewerModelKey({ providerId: "acp-cursor", agent: { name: "cantrip-review.md" } })).toBe("cantrip-review.md");
   });
 });

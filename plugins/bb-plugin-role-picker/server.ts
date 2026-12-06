@@ -21,6 +21,7 @@ import {
   ACCOUNT_CATEGORIES,
   blockKey,
   isAccountFailureText,
+  isModelRefusalText,
   parseQuotaBlock,
   QUOTA_CATEGORIES,
   quotaBlockEnd,
@@ -95,12 +96,14 @@ type SpawnSpec = {
 // the same launcher, agents, and logic; only the gh login differs. A thread on one stays on it.
 const COPILOT_PROVIDERS = new Set(["acp-github-copilot-cli", "acp-github-copilot-sopra"]);
 
-// The non-Argon Gemini on Antigravity, the third reviewer for a Claude worker. Change it here only.
+// The second Gemini on Antigravity, the third reviewer for a Claude worker. It must differ from
+// REVIEWERS.gemini.model, or reviewChain's dedup drops this step. Change it here only.
+// Not in the current Antigravity catalog; a start refusal moves the chain past it (see thread.failed).
 export const ANTIGRAVITY_GEMINI_FALLBACK = "gemini-3.8-flash";
 
 // Reviewers by id. Fallback order is per worker provider in REVIEW_ORDER.
 const REVIEWERS: Record<string, SpawnSpec> = {
-  gemini: { providerId: "acp-antigravity", model: "gemini-4-argon", reasoningLevel: "medium" },
+  gemini: { providerId: "acp-antigravity", model: "gemini-4-neon", reasoningLevel: "medium" },
   "copilot-opus": { providerId: "acp-github-copilot-cli", model: "claude-opus-5.5-medium", reasoningLevel: "medium", sessionOptions: { agent: "reviewer" } },
   "copilot-sol": { providerId: "acp-github-copilot-cli", model: "gpt-6.1-sol-medium", reasoningLevel: "medium", sessionOptions: { agent: "reviewer" } },
   "gemini-alt": { providerId: "acp-antigravity", model: ANTIGRAVITY_GEMINI_FALLBACK, reasoningLevel: "medium" },
@@ -131,7 +134,7 @@ const REVIEWERS: Record<string, SpawnSpec> = {
 // The reviewer chain for a worker on a provider, tried in order when one runs out of quota.
 // No entry runs on the worker's provider, except Copilot and the Cursor chain below. No exact
 // provider and model pair appears twice, so two steps may share a provider when they use
-// separately limited models (Antigravity's Argon and Gemini fallback; Cursor Neon and Cursor Grok).
+// separately limited models (Antigravity's Neon and Gemini fallback; Cursor Neon and Cursor Grok).
 // Copilot reviews inside itself on another vendor's model (the GPT worker gets Opus).
 // A Cursor orchestrator tries Cursor Neon, then Antigravity Neon at fixed medium, then Cursor
 // Grok at fixed xhigh. The Neon block is keyed gemini-4-neon, so a Neon quota does not skip Grok.
@@ -149,6 +152,8 @@ const REVIEW_ORDER: Record<string, string[]> = {
 
 const SAME_PROVIDER_REVIEW = new Set([...COPILOT_PROVIDERS, "acp-cursor"]);
 
+// Known trade-off, not changed: the Claude chain's Neon step and the Cursor chain's Neon step share
+// the block key acp-antigravity:gemini-4-neon. A Neon quota or refusal from either one also skips the other until it ends.
 export function reviewChain(parentProviderId: string): SpawnSpec[] {
   const order = REVIEW_ORDER[parentProviderId] ?? ["gemini", "claude-opus", "codex"];
   // Copilot and Cursor review their own work on another vendor's model; everyone else leaves their provider.
@@ -220,7 +225,7 @@ export function spawnSpec(parentProviderId: string, name: Exclude<SpawnName, "re
 }
 
 /** Planner steps for a Cursor orchestrator. Other providers keep the single spawnSpec pin. */
-function planChain(parentProviderId: string): SpawnSpec[] {
+export function planChain(parentProviderId: string): SpawnSpec[] {
   if (parentProviderId !== "acp-cursor") return [];
   return [
     { ...spawnSpec("acp-cursor", "plan"), blockModel: "gemini-4-neon" },
@@ -885,6 +890,12 @@ export default async function plugin(bb: BbPluginApi) {
           pluginMetadata: { role: "regular" },
           prompt,
         });
+        // A thread that starts in error is not a reviewer. Its record is never stored, so its later thread.failed finds nothing.
+        if (child.status === "error") {
+          bb.log.warn(`${kind} step ${reviewerLabel(spec)} started as ${child.id} in error; trying the next step`);
+          await bb.sdk.threads.archive({ threadId: child.id }).catch(() => undefined);
+          continue;
+        }
         const stored = { ...record, index } satisfies ReviewRecord;
         await kv.set(kind === "plan" ? planKey(child.id) : reviewKey(child.id), stored);
         return { id: child.id, status: child.status, providerId };
@@ -898,7 +909,14 @@ export default async function plugin(bb: BbPluginApi) {
   // A plan or review step stopped on quota: block that step until the reset, archive it,
   // start the next step, and tell the orchestrator.
   // scope "model" blocks only the failed step's model; "provider" blocks every model on its provider.
-  async function moveChain(threadId: string, until: number, reason: string, scope: "model" | "provider"): Promise<void> {
+  // cause "refused" means the provider refused the model at thread start, so the review message says so.
+  async function moveChain(
+    threadId: string,
+    until: number,
+    reason: string,
+    scope: "model" | "provider",
+    cause: "quota" | "refused" = "quota",
+  ): Promise<void> {
     const reviewStored = await kv.get<ReviewRecord>(reviewKey(threadId));
     const planStored = reviewStored ? undefined : await kv.get<ReviewRecord>(planKey(threadId));
     const record = reviewStored ?? planStored;
@@ -919,7 +937,7 @@ export default async function plugin(bb: BbPluginApi) {
     const next = await spawnChainStep({ ...record, kind, index: record.index + 1 }, threadId);
     const text = kind === "plan"
       ? planMoved(threadId, failedName, reason, blockedUntil, next, record)
-      : reviewMoved(threadId, failedName, reason, blockedUntil, next, record);
+      : reviewMoved(threadId, failedName, reason, blockedUntil, next, record, cause);
     bb.log.info(text);
     await bb.sdk.threads
       .send({ threadId: record.orchestratorId, mode: "auto", input: [{ type: "text", text, mentions: [] }] })
@@ -933,8 +951,12 @@ export default async function plugin(bb: BbPluginApi) {
     blockedUntil: string,
     next: { id: string; providerId: string } | null,
     record: ReviewRecord,
+    cause: "quota" | "refused",
   ): string {
-    const stopped = `Reviewer ${threadId} on ${failedName} stopped: provider quota reached (${reason}). ${failedName} is skipped for reviews until ${blockedUntil}.`;
+    const why = cause === "refused"
+      ? `the provider refused the model (${reason})`
+      : `provider quota reached (${reason})`;
+    const stopped = `Reviewer ${threadId} on ${failedName} stopped: ${why}. ${failedName} is skipped for reviews until ${blockedUntil}.`;
     return next
       ? [
           stopped,
@@ -983,6 +1005,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   // A chain thread whose thread.start is refused never runs a turn, so turn.failed carries no errorInfo.
   // Its refusal is a system/error event (and the thread's error text), so read those for a tracked thread.
+  // An account refusal blocks the provider. An unknown model (thread_command_failed, "Unknown model ID") blocks only that model.
   bb.events.on("thread.failed", async ({ thread, error }) => {
     const tracked = (await kv.get(reviewKey(thread.id))) ?? (await kv.get(planKey(thread.id)));
     if (!tracked) return;
@@ -990,8 +1013,14 @@ export default async function plugin(bb: BbPluginApi) {
       .list({ threadId: thread.id, types: ["system/error"], order: "desc", limit: "5" })
       .catch(() => []);
     const texts = [error ?? "", ...rows.map((row) => JSON.stringify(row.data))];
-    if (!texts.some(isAccountFailureText)) return;
-    await moveChain(thread.id, Date.now() + DEFAULT_BLOCK_MS, "permission denied", "provider");
+    if (texts.some(isAccountFailureText)) {
+      await moveChain(thread.id, Date.now() + DEFAULT_BLOCK_MS, "permission denied", "provider");
+      return;
+    }
+    const refusal = texts.find(isModelRefusalText);
+    if (refusal) {
+      await moveChain(thread.id, Date.now() + DEFAULT_BLOCK_MS, refusal.trim().slice(0, 120), "model", "refused");
+    }
   });
 
   // Providers that report quota as a reply and complete the turn (Antigravity, Copilot).

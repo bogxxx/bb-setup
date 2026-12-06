@@ -21,6 +21,8 @@ type Fake = {
   level: string | null | Error;
   catalogs: Record<string, unknown[]>;
   providerId?: string;
+  // Status returned by each successive spawn; "starting" once the list runs out.
+  statuses?: string[];
 };
 
 function fakeBb(fake: Fake) {
@@ -28,6 +30,7 @@ function fakeBb(fake: Fake) {
   const tools = new Map<string, any>();
   const kv = new Map<string, unknown>();
   const spawned: any[] = [];
+  const archived: string[] = [];
   const catalogCalls: string[] = [];
   const executionCalls = { count: 0 };
   const sdk = {
@@ -40,10 +43,13 @@ function fakeBb(fake: Fake) {
         return fake.level === null ? null : { model: "claude-opus-5-5", permissionMode: "full", reasoningLevel: fake.level, serviceTier: "default", source: "client/thread/start" };
       },
       events: { list: async () => [] },
-      archive: async () => ({}),
+      archive: async ({ threadId }: { threadId: string }) => {
+        archived.push(threadId);
+        return {};
+      },
       spawn: async (input: any) => {
         spawned.push(input);
-        return { id: `thr_next${spawned.length}`, status: "starting" };
+        return { id: `thr_next${spawned.length}`, status: fake.statuses?.[spawned.length - 1] ?? "starting" };
       },
       send: async () => ({}),
     },
@@ -72,7 +78,7 @@ function fakeBb(fake: Fake) {
   const bb = new Proxy(named, { get: (target, prop) => (prop in target ? target[prop as string] : prop === "then" ? undefined : stub()) }) as any;
   const spawn = (name: string, extra: Record<string, unknown> = {}) =>
     tools.get("spawn")!.execute({ name, assignment: "do the work", ...extra }, { threadId: "thr_orch" });
-  return { bb, handlers, kv, spawned, catalogCalls, executionCalls, spawn };
+  return { bb, handlers, kv, spawned, archived, catalogCalls, executionCalls, spawn };
 }
 
 describe("spawn plan follows the orchestrator's effort", () => {
@@ -107,7 +113,7 @@ describe("spawn review follows the orchestrator's effort", () => {
     const env = fakeBb({ level: "xhigh", catalogs: {} });
     await plugin(env.bb);
     await env.spawn("review", { worker: "thr_worker" });
-    expect(env.spawned[0]).toMatchObject({ providerId: "acp-antigravity", model: "gemini-4-argon", reasoningLevel: "xhigh" });
+    expect(env.spawned[0]).toMatchObject({ providerId: "acp-antigravity", model: "gemini-4-neon", reasoningLevel: "xhigh" });
     expect(record(env).orchestratorLevel).toBe("xhigh");
   });
 
@@ -243,5 +249,45 @@ describe("Cursor plan and review fall back through Antigravity Neon to Grok", ()
       reasoningLevel: "medium",
     });
     expect(env.spawned).toHaveLength(3);
+  });
+});
+
+describe("a chain step whose thread starts in error is not a reviewer", () => {
+  test("the step is archived, never stored, and the next step is the reviewer", async () => {
+    const env = fakeBb({ level: null, catalogs: {}, statuses: ["error", "starting"] });
+    await plugin(env.bb);
+    const result = await env.spawn("review", { worker: "thr_worker" });
+    expect(env.spawned).toHaveLength(2);
+    expect(env.spawned[1]).toMatchObject({ providerId: "acp-github-copilot-cli" });
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toContain("Spawned review as thr_next2");
+    expect(env.kv.has("review:thr_next1")).toBe(false);
+    expect(env.kv.has("review:thr_next2")).toBe(true);
+    expect(env.archived).toContain("thr_next1");
+  });
+
+  test("when every step starts in error, the spawn fails and names no reviewer", async () => {
+    const env = fakeBb({ level: null, catalogs: {}, statuses: ["error", "error", "error", "error"] });
+    await plugin(env.bb);
+    const result = await env.spawn("review", { worker: "thr_worker" });
+    expect(env.spawned).toHaveLength(4);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("No reviewer is available");
+    expect(result.content[0].text).not.toContain("Spawned review");
+    expect(env.kv.has("review:thr_next1")).toBe(false);
+  });
+});
+
+describe("a model block is scoped to its model", () => {
+  test("a blocked Neon and a blocked Copilot Sol leave the Gemini fallback eligible", async () => {
+    const env = fakeBb({ level: null, catalogs: {} });
+    await plugin(env.bb);
+    const until = Date.now() + 60 * 60 * 1000;
+    const block = { until, setAt: Date.now() };
+    env.kv.set("quota-blocked:acp-antigravity:gemini-4-neon", block);
+    env.kv.set("quota-blocked:acp-github-copilot-cli:gpt-6.1-sol-medium", block);
+    await env.spawn("review", { worker: "thr_worker" });
+    expect(env.spawned[0]).toMatchObject({ providerId: "acp-antigravity", model: "gemini-3.8-flash" });
+    expect(env.kv.has("quota-blocked:acp-antigravity")).toBe(false);
   });
 });

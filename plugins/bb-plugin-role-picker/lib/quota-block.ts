@@ -15,6 +15,15 @@ export function isAccountFailureText(text: string): boolean {
   return /permission_denied|not authorized to use|\bunauthorized\b|\b403\b/i.test(text);
 }
 
+/**
+ * A reviewer or planner whose thread.start names a model the provider does not accept. It is refused
+ * before any turn runs, e.g. system/error {code:"thread_command_failed", detail:"Unknown model ID: <model>"}
+ * (thr_8skupecekb). The gap after "model" is at most three whitespace-separated tokens, so it cannot run into the next sentence.
+ */
+export function isModelRefusalText(text: string): boolean {
+  return /unknown model|invalid model|unsupported model|\bmodel\b(?:\s+\S+){1,3}\s+(?:is\s+)?not\s+(?:found|supported|available)\b/i.test(text);
+}
+
 export type QuotaBlock = { until: number; setAt: number };
 
 /** A stored block, or null for anything else (including the numeric entries older versions wrote). */

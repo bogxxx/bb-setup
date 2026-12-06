@@ -44,8 +44,8 @@ describe("fitEffort without Copilot suffixes", () => {
   });
 
   test("a model the catalog does not list passes the request through", () => {
-    expect(fitEffort({ model: "gemini-4-argon", reasoningLevel: "medium" }, "xhigh", catalog, { suffixed: false })).toEqual({
-      model: "gemini-4-argon",
+    expect(fitEffort({ model: "gemini-unlisted", reasoningLevel: "medium" }, "xhigh", catalog, { suffixed: false })).toEqual({
+      model: "gemini-unlisted",
       reasoningLevel: "xhigh",
     });
   });

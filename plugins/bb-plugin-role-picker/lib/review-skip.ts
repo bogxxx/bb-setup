@@ -41,8 +41,9 @@ export type UsageSkipEntry = {
   windows?: readonly { label?: string; usedPercent: number }[];
 };
 
-// Words that name a model family in a usage window label, such as "Gemini 4 Argon" or "Gemini 3.8 Flash".
-const FAMILY_WORDS = ["argon", "flash", "pro", "lite", "opus", "sonnet", "haiku", "sol", "terra"];
+// Words that name a model family in a usage window label, such as "Gemini 4 Neon" or "Gemini 3.8 Flash".
+// "argon" stays: the Antigravity meter still reports Argon windows, and without it such a window would count as account-wide.
+const FAMILY_WORDS = ["neon", "argon", "flash", "pro", "lite", "opus", "sonnet", "haiku", "sol", "terra"];
 
 function namedFamilies(text: string): Set<string> {
   const words = new Set(text.toLowerCase().split(/[^a-z]+/));
