@@ -1,0 +1,407 @@
+[
+  {
+    "slug": "editorial-paper",
+    "keywords": ["reading-heavy", "narrative", "editorial", "reading", "deck", "screen"],
+    "type": {
+      "display": {
+        "stack": "Georgia, \"Iowan Old Style\", \"Palatino Linotype\", Palatino, \"Times New Roman\", serif",
+        "weight": "700",
+        "line_height": "1.05",
+        "tracking": "-0.01em",
+        "speaking": "64–80px",
+        "reading": "48–64px"
+      },
+      "heading": {
+        "stack": "Georgia, \"Iowan Old Style\", \"Palatino Linotype\", Palatino, \"Times New Roman\", serif",
+        "weight": "700",
+        "line_height": "1.15",
+        "speaking": "40–48px",
+        "reading": "32–40px"
+      },
+      "body": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "400",
+        "line_height": "1.45",
+        "speaking": "24px",
+        "reading": "18–20px"
+      },
+      "mono_meta": {
+        "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+        "weight": "400",
+        "line_height": "1.4",
+        "tracking": "0.04em",
+        "size": "16–18px",
+        "use": "a folio, a date, or a citation, not body copy"
+      }
+    },
+    "color": {
+      "ground": "#f6f0e6",
+      "surface": "#fffaf3",
+      "primary_ink": "#221911",
+      "muted_ink": "#5e5146",
+      "border": "#7d6e5c",
+      "accent": "#8f3d32",
+      "semantic": "none",
+      "notes": "The accent is for a rule or one word. Separate regions with space first. Use the border role when a card or control needs an edge."
+    },
+    "spacing": {
+      "base_unit": "8px",
+      "deck_margins": "64px horizontal and 56px vertical",
+      "gaps": "24px and 32px",
+      "interface_padding": "32px or 48px",
+      "radius": null,
+      "notes": "Leave more paper than objects. Gaps apply inside the deck content box. On an interface, the container padding is the outer padding, with the same gap rhythm."
+    },
+    "motion": {
+      "duration": "360ms",
+      "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+      "allowed": "opacity, or a shift of at most 8px. One move at a time. No zoom, bounce, or parallax.",
+      "reduced_motion": "final state immediately, with no transition and no entrance animation"
+    },
+    "avoid_when": "Avoid for dense live telemetry or dark-room keynotes. The paper ground and the serif display need a lit room and time to read. They do not suit a live operational picture or a dark room."
+  },
+  {
+    "slug": "swiss-grid",
+    "keywords": ["structured", "product", "engineering", "standard", "saas", "deck", "screen", "interface"],
+    "type": {
+      "display": {
+        "stack": "\"Helvetica Neue\", Helvetica, Arial, \"Nimbus Sans\", sans-serif",
+        "weight": "700",
+        "line_height": "0.95",
+        "tracking": "-0.02em",
+        "speaking": "64–80px",
+        "reading": "48–56px"
+      },
+      "heading": {
+        "stack": "\"Helvetica Neue\", Helvetica, Arial, \"Nimbus Sans\", sans-serif",
+        "weight": "700",
+        "line_height": "1.1",
+        "tracking": "0",
+        "speaking": "40–48px",
+        "reading": "32–40px"
+      },
+      "body": {
+        "stack": "\"Helvetica Neue\", Helvetica, Arial, \"Nimbus Sans\", sans-serif",
+        "weight": "400",
+        "line_height": "1.35",
+        "speaking": "24px",
+        "reading": "18–20px"
+      },
+      "mono_meta": {
+        "labels": {
+          "stack": "\"Helvetica Neue\", Helvetica, Arial, \"Nimbus Sans\", sans-serif",
+          "weight": "500",
+          "tracking": "0.06em",
+          "size": "16px",
+          "use": "labels"
+        },
+        "figures_or_code": {
+          "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+          "use": "figures or code"
+        }
+      }
+    },
+    "color": {
+      "ground": "#eeeeee",
+      "surface": "#f7f7f7",
+      "primary_ink": "#141414",
+      "muted_ink": "#454545",
+      "border": "#767676",
+      "accent": "#c5163a",
+      "semantic": "none",
+      "notes": "The accent is for one rule, one numeral, or one word. Every edge aligns to the 8px module. Do not add a second accent and do not tint the ground."
+    },
+    "spacing": {
+      "base_unit": "8px",
+      "deck_margins": "64px horizontal and 56px vertical",
+      "gaps": "8px, 16px, and 24px",
+      "interface_padding": "24px or 32px",
+      "radius": null,
+      "notes": "Every padding, gap, and rule is a multiple of 8. Align type and rules to the same columns."
+    },
+    "motion": {
+      "duration": "180ms",
+      "easing": "cubic-bezier(0.2, 0, 0, 1)",
+      "allowed": "opacity, or a 12px move on one axis. No fade-up drift, no overshoot.",
+      "reduced_motion": "final state immediately, with no transition and no entrance animation"
+    },
+    "avoid_when": "Avoid for atmospheric storytelling or luxury showcases. The module and the single accent are for structured explanation. They do not carry texture, mood lighting, or a soft luxury surface."
+  },
+  {
+    "slug": "studio-dark",
+    "keywords": ["low-text", "speaking", "keynote", "technical", "dark", "room", "subject"],
+    "type": {
+      "display": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "600",
+        "line_height": "1.05",
+        "tracking": "-0.01em",
+        "speaking": "56–72px",
+        "reading": "40–48px"
+      },
+      "heading": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "600",
+        "line_height": "1.05",
+        "tracking": "-0.01em",
+        "speaking": "40–48px",
+        "reading": "32–40px"
+      },
+      "body": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "400",
+        "line_height": "1.4",
+        "speaking": "24px",
+        "reading": "18–20px"
+      },
+      "mono_meta": {
+        "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+        "weight": "400",
+        "line_height": "1.4",
+        "size": "16px",
+        "use": "short labels"
+      }
+    },
+    "color": {
+      "ground": "#1c232b",
+      "surface": "#27303a",
+      "primary_ink": "#ece7df",
+      "muted_ink": "#c5ced6",
+      "border": "#7e8c9a",
+      "accent": "#e0b15c",
+      "accent_ink": "#1c232b",
+      "semantic": "none",
+      "notes": "Use accent_ink when the accent is a control fill. Do not put the off-white ink on the accent fill. Do not use pure black for the ground. The border is the elevation; do not add a drop shadow with a blurred halo."
+    },
+    "spacing": {
+      "base_unit": "8px",
+      "deck_margins": "64px horizontal and 56px vertical",
+      "gaps": "16px and 24px",
+      "interface_padding": "24px or 32px",
+      "radius": "4px",
+      "notes": "Keep 1px rims on raised surfaces."
+    },
+    "motion": {
+      "duration": "280ms",
+      "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+      "allowed": "opacity and a shift of at most 4px. No glow pulse, no large travel, no scale bounce.",
+      "reduced_motion": "final state immediately, with no transition and no entrance animation"
+    },
+    "avoid_when": "Avoid for print handouts or bright-room reading decks. The charcoal stage is for a dark room and a few words. It fails on paper and in a bright room where people read for a long time."
+  },
+  {
+    "slug": "warm-craft",
+    "keywords": ["human-centered", "pitch", "onboarding", "consumer", "screen"],
+    "type": {
+      "display": {
+        "stack": "\"Avenir Next\", \"Segoe UI\", Candara, \"Trebuchet MS\", sans-serif",
+        "weight": "600",
+        "line_height": "1.12",
+        "tracking": "-0.01em",
+        "speaking": "56–72px",
+        "reading": "40–56px"
+      },
+      "heading": {
+        "stack": "\"Avenir Next\", \"Segoe UI\", Candara, \"Trebuchet MS\", sans-serif",
+        "weight": "600",
+        "line_height": "1.12",
+        "tracking": "-0.01em",
+        "speaking": "40–48px",
+        "reading": "32–40px"
+      },
+      "body": {
+        "stack": "\"Avenir Next\", \"Segoe UI\", Candara, \"Trebuchet MS\", sans-serif",
+        "weight": "400",
+        "line_height": "1.5",
+        "speaking": "24px",
+        "reading": "18–20px"
+      },
+      "serif_accent": {
+        "stack": "Georgia, \"Iowan Old Style\", \"Palatino Linotype\", Palatino, serif",
+        "use": "one pull quote or one word"
+      },
+      "mono_meta": {
+        "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+        "weight": "400",
+        "size": "16px",
+        "tracking": "0.02em",
+        "use": "a small stamp or a date"
+      }
+    },
+    "color": {
+      "ground": "#f3e6d4",
+      "surface": "#fbf6ee",
+      "primary_ink": "#2a2118",
+      "muted_ink": "#6a5344",
+      "border": "#7a6552",
+      "accent": "#1f6a4f",
+      "semantic": "none"
+    },
+    "spacing": {
+      "base_unit": "8px",
+      "deck_margins": "64px horizontal and 56px vertical",
+      "gaps": "16px and 24px",
+      "interface_padding": "24px or 40px",
+      "radius": "12px on cards and controls",
+      "notes": "Do not round every rule."
+    },
+    "motion": {
+      "duration": "420ms",
+      "easing": "cubic-bezier(0.22, 0.8, 0.3, 1)",
+      "allowed": "opacity, and a scale from 0.98 to 1. No bounce and no long travel.",
+      "reduced_motion": "final state immediately, with no transition and no entrance animation"
+    },
+    "avoid_when": "Avoid for clinical ops consoles or dense tables. The linen surface and the soft radii are for a people-centered story. They get in the way of a clinical console or a tight table."
+  },
+  {
+    "slug": "signal-console",
+    "keywords": ["metrics", "data", "ops", "compact", "console"],
+    "type": {
+      "display": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "600",
+        "line_height": "1.15",
+        "tracking": "0",
+        "deck_speaking": "48–64px",
+        "deck_reading": "36–48px"
+      },
+      "heading": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "600",
+        "line_height": "1.15",
+        "tracking": "0",
+        "deck_speaking": "at least 40px",
+        "deck_reading": "at least 32px",
+        "compact_interface": "16–20px",
+        "spacious_interface": "24–32px"
+      },
+      "body": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "400",
+        "line_height": "1.35",
+        "deck_speaking": "24px",
+        "deck_reading": "18–20px",
+        "compact_interface": "14–16px",
+        "spacious_interface": "16–18px"
+      },
+      "mono_meta": {
+        "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+        "weight": "400",
+        "line_height": "1.35",
+        "font_variant_numeric": "tabular-nums",
+        "size": "14–16px",
+        "deck_minimum": "16px",
+        "use": "figures and metadata; tabular numerals on every figure"
+      }
+    },
+    "color": {
+      "light": {
+        "ground": "#f4f6f8",
+        "surface": "#ffffff",
+        "primary_ink": "#1b1f24",
+        "muted_ink": "#4a5260",
+        "border": "#6d7683",
+        "accent": "none"
+      },
+      "dark": {
+        "ground": "#14181d",
+        "surface": "#21262d",
+        "primary_ink": "#e7eaee",
+        "muted_ink": "#b4bdc8",
+        "border": "#8e99a6",
+        "accent": "none"
+      },
+      "semantic_light": {
+        "success": "#0d6b3d",
+        "warning": "#8a5a00",
+        "danger": "#a11f18",
+        "info": "#1d4e89"
+      },
+      "semantic_dark": {
+        "success": "#7dcea0",
+        "warning": "#e6c36a",
+        "danger": "#f0a8a2",
+        "info": "#9ec1e6"
+      },
+      "notes": "Pick light or dark and do not mix them. Semantic colors are text or a marker plus a label. Do not use these hues as decoration, large fills, or the only sign of state. Pair each with a word such as Ready, Wait, Failed, or Info."
+    },
+    "spacing": {
+      "base_unit": "4px on a compact interface and 8px on a deck or a spacious screen",
+      "deck_margins": "64px horizontal and 56px vertical",
+      "gaps": "compact 4px and 8px; deck 8px inside the content box; spacious 8px and 16px",
+      "interface_padding": "compact 12px or 16px; spacious 16px or 24px",
+      "radius": "2px",
+      "notes": "Chrome stays thin: one toolbar, visible borders, no decorative panels."
+    },
+    "motion": {
+      "duration": "80ms, or instant",
+      "easing": "ease-out",
+      "allowed": "opacity on a state change. No entrance travel, no stagger, no ornamental transition.",
+      "reduced_motion": "instant, with no transition and no entrance animation"
+    },
+    "avoid_when": "Avoid for narrative keynotes or marketing hero screens. The neutral surface and the status colors are for scanning state. They are the wrong frame for a story or a campaign hero."
+  },
+  {
+    "slug": "bold-poster",
+    "keywords": ["low-text", "speaking", "keynote", "launch", "hero", "bright", "high-impact", "room"],
+    "type": {
+      "display": {
+        "stack": "\"Helvetica Neue\", Helvetica, Arial, sans-serif",
+        "weight": "800",
+        "line_height": "0.9",
+        "tracking": "-0.03em",
+        "speaking": "80–120px",
+        "use": "one short line"
+      },
+      "heading": {
+        "stack": "\"Helvetica Neue\", Helvetica, Arial, sans-serif",
+        "weight": "800",
+        "line_height": "0.95",
+        "tracking": "-0.02em",
+        "minimum": "at least 40px when a second line is truly needed",
+        "use": "prefer no second heading"
+      },
+      "body": {
+        "stack": "\"Helvetica Neue\", Helvetica, Arial, sans-serif",
+        "weight": "400",
+        "line_height": "1.3",
+        "speaking": "24px",
+        "use": "one sentence at the deck floor. Do not set a reading-density poster."
+      },
+      "mono_meta": {
+        "stack": "\"Helvetica Neue\", Helvetica, Arial, sans-serif",
+        "weight": "700",
+        "tracking": "0.08em",
+        "case": "uppercase",
+        "size": "16–18px",
+        "use": "one label at most"
+      }
+    },
+    "color": {
+      "ground": "#f4efe6",
+      "surface": "#fbf7f0",
+      "primary_ink": "#1a120c",
+      "muted_ink": "#5c4638",
+      "border": "#5c6b80",
+      "accent": "#c4320a",
+      "accent_ink": "#fff8ef",
+      "semantic": "none",
+      "notes": "Primary ink and muted ink sit on the ground. Surface is only if a second quiet panel is required; otherwise use the ground. Border is only if an edge is required. The accent is one large field, not a thin underline. Ink on that accent field is accent_ink. Do not add a second field color. Do not put the ground ink on the accent field."
+    },
+    "spacing": {
+      "base_unit": "8px",
+      "deck_margins": "64px horizontal and 56px vertical",
+      "gaps": "32px between the field and the remaining line",
+      "interface_padding": "48px or more",
+      "radius": "0",
+      "notes": "Leave a large unused area. An interface in this mood is a single hero, not a dashboard: one field, one line."
+    },
+    "motion": {
+      "duration": "560ms",
+      "easing": "cubic-bezier(0.16, 1, 0.3, 1)",
+      "allowed": "opacity and a translate of about 28px, one element and then the next, using animation-delay. Do not disable input during the sequence. No bounce and no continuous motion.",
+      "reduced_motion": "every element in its final position immediately, with no transition and no entrance animation"
+    },
+    "avoid_when": "Avoid for reading-heavy decks, forms, or multi-panel productivity UIs. The block and the oversized type carry one idea. They fail when someone must read, fill a form, or scan several panels."
+  }
+]
