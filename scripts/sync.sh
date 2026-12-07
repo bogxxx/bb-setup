@@ -36,6 +36,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# Runs the bb CLI at BB_CLI. bb on PATH can fail silently in agent sandboxes, so a
+# BB_CLI entry point that is not executable runs under node.
+bb() {
+  if [ -n "${BB_CLI:-}" ] && [ -f "$BB_CLI" ]; then
+    if [ -x "$BB_CLI" ]; then "$BB_CLI" "$@"; else node "$BB_CLI" "$@"; fi
+  else
+    command bb "$@"
+  fi
+}
+
 # Live path -> repo path. On macOS both folders and files are symlinked, so
 # editing either side changes the same file. copilot-acp.cmd is Windows-only.
 # ~/.local/bin is on the bb daemon's PATH, so the bare "bb" and "copilot-acp"
@@ -63,16 +73,15 @@ LINKS=(
 for d in "$REPO"/skills/*/; do
   [ -f "${d}SKILL.md" ] && LINKS+=("$BB_DIR/skills/$(basename "$d")|${d%/}")
 done
-
-# Runs the bb CLI at BB_CLI. bb on PATH can fail silently in agent sandboxes, so a
-# BB_CLI entry point that is not executable runs under node.
-bb() {
-  if [ -n "${BB_CLI:-}" ] && [ -f "$BB_CLI" ]; then
-    if [ -x "$BB_CLI" ]; then "$BB_CLI" "$@"; else node "$BB_CLI" "$@"; fi
-  else
-    command bb "$@"
-  fi
-}
+# The bb server reads user skills from its own registry, <data dir>/skills, not from ~/.bb/skills.
+# When that data dir is on this machine, the same skill folders are linked into it.
+server_dir="${BB_SERVER_DATA_DIR:-$(bb status 2>/dev/null | sed -n 's/^Data dir: //p' || true)}"
+SERVER_LINKS=()
+if [ -n "$server_dir" ] && [ -d "$server_dir" ] && [ "$server_dir" != "$BB_DIR" ]; then
+  for d in "$REPO"/skills/*/; do
+    [ -f "${d}SKILL.md" ] && SERVER_LINKS+=("$server_dir/skills/$(basename "$d")|${d%/}")
+  done
+fi
 
 # Run git with the token of $GH_USER without touching gh's active account.
 git_auth() {
@@ -110,6 +119,19 @@ ensure_link() {
   ln -s "$target" "$live"; echo "  linked $live -> $target"
 }
 
+# Links in the server's skill registry. A real file or folder there is left alone and reported:
+# moving it aside would leave a <name>.bak-<ts> copy inside the registry, which bb lists as a skill.
+ensure_server_link() {
+  local live="$1" target="$2"
+  if [ -L "$live" ]; then
+    if [ "$(readlink "$live")" = "$target" ]; then return; fi
+    ln -sfn "$target" "$live"; echo "  relinked $live -> $target"; return
+  fi
+  if [ -e "$live" ]; then echo "  skipped $live: a real file or folder is there; move it out of the skill registry by hand"; return; fi
+  mkdir -p "$(dirname "$live")"
+  ln -s "$target" "$live"; echo "  linked $live -> $target"
+}
+
 if [ "$DRY" = 0 ]; then
   echo "Pull:"
   if [ -z "$(git -C "$REPO" status --porcelain)" ]; then
@@ -120,6 +142,7 @@ if [ "$DRY" = 0 ]; then
 
   echo "Links:"
   for pair in "${LINKS[@]}"; do ensure_link "${pair%%|*}" "${pair#*|}"; done
+  for pair in "${SERVER_LINKS[@]+"${SERVER_LINKS[@]}"}"; do ensure_server_link "${pair%%|*}" "${pair#*|}"; done
 
   echo "Repairs:"
   if [ -n "${BB_CLI:-}" ]; then repair_exec "$BB_CLI" || true; fi

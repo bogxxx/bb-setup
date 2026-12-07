@@ -115,7 +115,7 @@ git clone https://github.com/bogxxx/bb-setup $HOME\src\bb-setup
 - Copies go newer-wins, and a fresh clone is newer than anything already on the machine. Existing `~/.copilot/agents`, `~/.cursor/agents`, `~/.claude/CLAUDE.md` and `~/.bb/AGENTS.md` are overwritten with the repo versions. Back them up first (for example `Copy-Item ~\.copilot\agents ~\.copilot\agents.bak-<timestamp> -Recurse`) and tell the user where the backup is.
 - Put `%USERPROFILE%\.local\bin` at the front of the user PATH if it is missing: `[Environment]::SetEnvironmentVariable('Path', "$env:USERPROFILE\.local\bin;$([Environment]::GetEnvironmentVariable('Path','User'))", 'User')`. Then restart the daemon (step 3).
 - Remove any hand-made `copilot-acp.cmd` or `copilot-acp` wrapper elsewhere on PATH (for example next to `node.exe` or `copilot.cmd`), so it cannot shadow the repo launcher. `(Get-Command copilot-acp).Source` must be `%USERPROFILE%\.local\bin\copilot-acp.cmd`.
-- macOS: clone to `~/src/bb-setup` and run `scripts/sync.sh --no-plugins --no-push`. It symlinks `~/.local/bin/copilot-acp` and the rest.
+- macOS: clone to `~/src/bb-setup` and run `scripts/sync.sh --no-plugins --no-push`. It symlinks `~/.local/bin/copilot-acp` and the rest. On a machine that also runs the bb server, it links `skills/*` into the server's registry (`<server data dir>/skills`) as well, and skips any real file already there.
 
 Verify in a new shell:
 

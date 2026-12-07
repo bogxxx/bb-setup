@@ -21,7 +21,7 @@ For each other host, spawn exactly one thread (never a duplicate):
 Prompt contents, in short:
 - The repo is at `C:\Users\<that user>\src\bb-setup` (Windows; the user name differs per machine, so locate it) or `~/src/bb-setup` (macOS).
 - Run sync (`sync.ps1` / `sync.sh`) with `-m "Sync BB setup"`; rerun once if the first run only pulled, so new skill links are created. Stop and report on merge conflicts.
-- Verify the new skill or file exists under `~/.bb/skills` (or the relevant live path) and `git status -sb` shows no ahead/behind.
+- Verify the new skill or file exists under `~/.bb/skills` (or the relevant live path) and `git status -sb` shows no ahead/behind. On the machine that runs the bb server, also check `<server data dir>/skills/<name>` and `bb skill list` (the `bb-user` scope). Machines that only run threads for the server have no server registry to check.
 - Do not switch the active gh account.
 
 If a thread errors with "could not find the Claude Code CLI", that machine has no Claude Code: respawn once with another provider (`--provider acp-github-copilot-cli`, or `codex`), not several at once.
@@ -34,5 +34,5 @@ The repo is public, so no login is needed to pull: `git pull --rebase https://gi
 
 ## Gotchas
 - `bb thread spawn` requires `--project`.
-- Sync scripts link every folder under `skills/` automatically; an older machine may need a second run to create the link.
+- Sync scripts link every folder under `skills/` automatically; an older machine may need a second run to create the link. The server host also links them into its own skill registry (`<server data dir>/skills`), which is the one `bb skill list` reads as `bb-user`.
 - Run sync after editing this repo's skills or plugins, as the user's AGENTS.md requires.
