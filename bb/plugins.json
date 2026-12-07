@@ -110,6 +110,7 @@
     "environment-project-checkout": true,
     "inline-vis": true,
     "keep-awake": true,
+    "memory": true,
     "monaco-editor": true,
     "navigation": true,
     "pdf-preview": true,

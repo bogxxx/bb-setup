@@ -3,10 +3,12 @@
     "customAgents": "[{\"id\":\"github-copilot-cli\",\"displayName\":\"GitHub Copilot\",\"command\":\"copilot-acp\",\"args\":[\"--excluded-tools\",\"task\"],\"env\":{},\"modelCli\":{\"listArgs\":[\"--list-models\"],\"selectFlag\":\"--model\",\"primaryModels\":[]}},{\"id\":\"github-copilot-sopra\",\"displayName\":\"GitHub Copilot (SopraSteria)\",\"command\":\"copilot-acp-sopra\",\"args\":[\"--excluded-tools\",\"task\"],\"env\":{},\"modelCli\":{\"listArgs\":[\"--list-models\"],\"selectFlag\":\"--model\",\"primaryModels\":[]}},{\"id\":\"antigravity\",\"displayName\":\"Gravity\",\"command\":\"agy\",\"args\":[\"acp\"],\"env\":{}}]"
   },
   "provider-claude-code": {
+    "memoryEnabled": false,
     "subagentsDisabled": true,
     "sandboxEnabled": false
   },
   "provider-codex": {
+    "memoryEnabled": false,
     "subagentsDisabled": true
   },
   "push-notifications": {
