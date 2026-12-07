@@ -35,8 +35,8 @@ Restore from an SSH session or with `systemd-run --user`, not from a bb terminal
 The unit is `bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service` (see `docs/custom-bb-server.md`). `D` below is the data dir, and `B` is the backup folder to restore, for example `/home/opc/backups/bb-state/2026-12-07`.
 
 1. Stop the server: `systemctl --user stop bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service`.
-2. Keep the current files: `ts=$(date +%Y%m%d%H%M%S); for f in bb.db bb.db-wal bb.db-shm; do [ -e "$D/$f" ] && mv "$D/$f" "$D/$f.pre-restore-$ts"; done`.
-3. Decompress the database: `zstd -d "$B/bb.db.zst" -o "$D/bb.db"`. For a plugin database, do the same with `"$B/plugins/<name>/<file>.db.zst"` as the input and its place in the data dir as the output.
+2. Keep the current files of every database you restore, and their WAL and shared-memory files. For `bb.db`: `ts=$(date +%Y%m%d%H%M%S); for f in bb.db bb.db-wal bb.db-shm; do [ -e "$D/$f" ] && mv "$D/$f" "$D/$f.pre-restore-$ts"; done`. For a plugin database, do the same with its own name: `P="$D/plugins/<name>/<file>.db"; for f in "$P" "$P-wal" "$P-shm"; do [ -e "$f" ] && mv "$f" "$f.pre-restore-$ts"; done`. A `-wal` file left next to a restored database is replayed into it on open, so it must be moved aside even when it looks stale.
+3. Decompress the database: `zstd -d "$B/bb.db.zst" -o "$D/bb.db"`. For a plugin database, do the same with `"$B/plugins/<name>/<file>.db.zst"` as the input and `"$P"` (from step 2) as the output.
 4. `chmod 600 "$D/bb.db"`.
 5. Check it: `sqlite3 "$D/bb.db" "PRAGMA integrity_check"` must print `ok`.
 6. Start the server: `systemctl --user start bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service`.

@@ -69,19 +69,6 @@ LINKS=(
   "$HOME/.cursor/agents/cantrip-review.md|$REPO/cursor/agents/cantrip-review.md"
   "$HOME/.cursor/agents/cantrip-interview.md|$REPO/cursor/agents/cantrip-interview.md"
 )
-# Every skill folder in the repo is linked, so new skills reach every machine.
-for d in "$REPO"/skills/*/; do
-  [ -f "${d}SKILL.md" ] && LINKS+=("$BB_DIR/skills/$(basename "$d")|${d%/}")
-done
-# The bb server reads user skills from its own registry, <data dir>/skills, not from ~/.bb/skills.
-# When that data dir is on this machine, the same skill folders are linked into it.
-server_dir="${BB_SERVER_DATA_DIR:-$(bb status 2>/dev/null | sed -n 's/^Data dir: //p' || true)}"
-SERVER_LINKS=()
-if [ -n "$server_dir" ] && [ -d "$server_dir" ] && [ "$server_dir" != "$BB_DIR" ]; then
-  for d in "$REPO"/skills/*/; do
-    [ -f "${d}SKILL.md" ] && SERVER_LINKS+=("$server_dir/skills/$(basename "$d")|${d%/}")
-  done
-fi
 
 # Run git with the token of $GH_USER without touching gh's active account.
 git_auth() {
@@ -102,6 +89,9 @@ repair_exec() {
   fi
   return 0
 }
+
+# Canonical folder path, so a trailing slash or a symlink does not hide a match.
+canon() { if [ -d "$1" ]; then (cd "$1" && pwd -P); else printf '%s\n' "$1"; fi; }
 
 ensure_link() {
   local live="$1" target="$2"
@@ -138,6 +128,20 @@ if [ "$DRY" = 0 ]; then
     git_auth pull -q --rebase && echo "  up to date"
   else
     echo "  skipped: working tree has changes"
+  fi
+
+  # Collected after the pull, so a skill that the pull just brought in is linked in this run.
+  for d in "$REPO"/skills/*/; do
+    [ -f "${d}SKILL.md" ] && LINKS+=("$BB_DIR/skills/$(basename "$d")|${d%/}")
+  done
+  # The bb server reads user skills from its own registry, <data dir>/skills, not from ~/.bb/skills.
+  # When that data dir is on this machine, the same skill folders are linked into it.
+  server_dir="${BB_SERVER_DATA_DIR:-$(bb status 2>/dev/null | sed -n 's/^Data dir: //p' || true)}"
+  SERVER_LINKS=()
+  if [ -n "$server_dir" ] && [ -d "$server_dir" ] && [ "$(canon "$server_dir")" != "$(canon "$BB_DIR")" ]; then
+    for d in "$REPO"/skills/*/; do
+      [ -f "${d}SKILL.md" ] && SERVER_LINKS+=("$server_dir/skills/$(basename "$d")|${d%/}")
+    done
   fi
 
   echo "Links:"
