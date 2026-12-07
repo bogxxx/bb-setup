@@ -57,6 +57,11 @@
       "subdirectory": "plugins/bb-plugin-claude-subagents"
     },
     {
+      "id": "md-editor",
+      "source": "git:https://github.com/VKirill/bb-plugin-md-editor.git@semver:0.1.12",
+      "enabled": true
+    },
+    {
       "id": "resource-monitor",
       "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-resource-monitor",
       "enabled": true
