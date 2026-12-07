@@ -22,6 +22,7 @@ it("registers every feature under an id of its own", async () => {
     threadHeaderActions: ids(app.threadHeaderActions),
     appOverlays: ids(app.appOverlays),
     commands: ids(commands(app)),
+    homepageSections: ids(app.homepageSections),
   };
   expect(registered).toEqual({
     contentScripts: ["hotkeys", "ui-polish", "ui-polish-inline-vis"],
@@ -38,6 +39,7 @@ it("registers every feature under an id of its own", async () => {
       "dismiss-cards",
     ],
     commands: ["snooze-thread", "show-snoozed-threads"],
+    homepageSections: [],
   });
   const all = Object.values(registered).flat();
   expect(new Set(all).size).toBe(all.length);
