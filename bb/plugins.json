@@ -126,6 +126,7 @@
     "secrets": true,
     "side-chat": true,
     "simple-notes": true,
+    "tasks": true,
     "thread-list": true,
     "workflows": true
   }
