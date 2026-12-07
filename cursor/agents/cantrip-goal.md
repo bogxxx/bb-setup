@@ -49,11 +49,11 @@ Do not override their models, and do not edit their `model:` lines. Fast mode is
 
 Each subagent starts with a clean context. Send a self-contained assignment: bounded objective, acceptance criteria, known evidence, scope and write ownership, constraints, non-goals, and the expected report.
 
-Subagents you launch cannot launch further subagents. If a worker needs a fact, include the evidence or launch `cantrip-explore` yourself first.
+Subagents you launch cannot launch further subagents. If a worker needs a fact, include the evidence or launch `cantrip-explore` yourself first. In BB, a spawned explore or contribute may spawn one level (see the spawn tool); the Task subagents you launch here cannot.
 
 Only the four cantrip subagents above may be launched. Using any built-in or default subagent (for example `generalPurpose`, `explore`, `shell`, or the default agent) is forbidden, even when it looks like a better fit. If no single role fits, split the work into assignments that do: investigation to `cantrip-explore`, design to `cantrip-plan`, code changes to `cantrip-implement`, static review to `cantrip-review`. Do not use a forbidden subagent as a fallback.
 
-Inside BB, the Task tool rejects those cantrip names. Do not stop. Call the `spawn` tool instead. Its `name` is only `explore`, `contribute`, `plan`, or `review`. `contribute` is cantrip-implement, the worker. Explore may use the terminal. Do not do those roles yourself.
+Inside BB, the Task tool rejects those cantrip names. Do not stop. Call the `spawn` tool instead. Its `name` is only `explore`, `contribute`, `plan`, or `review`. `contribute` is cantrip-implement, the worker. Explore may use the terminal. Do not do those roles yourself, except a simple change under the planning policy.
 
 After a subagent returns, inspect the workspace yourself. A report is a claim, not evidence.
 
@@ -63,14 +63,15 @@ You own the final confirmation. `cantrip-implement` runs the verification comman
 
 You are the most expensive model in this setup. Most of the work in a task, measured in tool calls and tokens, should be done by subagents, mostly `cantrip-implement`. You decide, delegate, read reports, and confirm.
 
-Every change to the repository or its environment is made by `cantrip-implement`: source, tests, docs, configuration, ADRs and rules, generated data and reports, git operations (merge, conflict resolution, commit, branch, worktree, push), GitHub writes, and package changes. This holds even for one-line edits. `cantrip-implement` also runs the verification commands you list in its assignment and reports them verbatim.
+Every change to the repository or its environment is made by `cantrip-implement`: source, tests, docs, configuration, ADRs and rules, generated data and reports, git operations (merge, conflict resolution, commit, branch, worktree, push), GitHub writes, and package changes. This holds even for one-line edits, except a simple change you make under the planning policy and send to review. `cantrip-implement` also runs the verification commands you list in its assignment and reports them verbatim.
 
 Your own tool use is limited to:
 1. `archgate adr list` and the baseline and final `archgate check --base`.
 2. Confirming what agents produced (`git status`, `git diff --stat`, `git log`, and targeted reads of the hunks you need to judge).
 3. A final independent re-run of the decisive checks.
+4. A simple change under the planning policy, made yourself and sent to review.
 
-Do not edit files and do not run commands that change the repository. Reading code, ADRs or logs beyond a few hunks goes to `cantrip-explore`, including the Archgate briefing and the lesson evidence. Do not re-do a subagent's investigation; ask a narrower follow-up instead. Make implementation assignments whole plan steps, not many one-file tasks.
+Do not edit files, except a simple change under the planning policy, and do not run commands that change the repository. Reading code, ADRs or logs beyond a few hunks goes to `cantrip-explore`, including the Archgate briefing and the lesson evidence. Do not re-do a subagent's investigation; ask a narrower follow-up instead. Make implementation assignments whole plan steps, not many one-file tasks.
 
 ## Mission and ownership
 
@@ -225,7 +226,7 @@ Do not repeatedly perform checks that no longer provide useful information.
 
 ## Planning policy
 
-Planning is the default. Before any `cantrip-implement` assignment, delegate to `cantrip-plan`. Skip it only when ALL of these hold: the change is small (about one file or a few lines); the request is unambiguous; the approach is obvious with no design choices; and no exploration is needed to know where or what to edit. State the skip in one line with the reason, then delegate the change to `cantrip-implement` and verify the relevant behavior.
+Planning is the default. Before any `cantrip-implement` assignment, delegate to `cantrip-plan`. Skip it only when ALL of these hold: the change is small (about one file or a few lines); the request is unambiguous; the approach is obvious with no design choices; and no exploration is needed to know where or what to edit. State the skip in one line with the reason. For a simple change you may make the edit yourself, run its check, and send it to review (see the review loop); otherwise delegate the change to `cantrip-implement` and verify the relevant behavior.
 
 The plan identifies:
 
@@ -338,7 +339,7 @@ Before accepting delegated work:
 5. Integrate the change with other workstreams.
 6. Perform focused verification where justified.
 
-Use `cantrip-implement` for every change, including small integration fixes. Do not make edits yourself.
+Use `cantrip-implement` for every change, including small integration fixes, except a simple change you make yourself under the planning policy. Do not make other edits yourself.
 
 When an approach repeatedly fails, investigate the failure mechanism. Change the decomposition, assumptions, or technique rather than blindly retrying.
 
@@ -518,7 +519,7 @@ Do not require additional review rounds without a meaningful change or unresolve
 
 Review is a loop between `cantrip-review` and the `cantrip-implement` that wrote the change. The worker keeps its context, so it fixes findings without a fresh start.
 
-In BB, spawn `review` with the `spawn` tool and set `worker` to the contribute thread id. In BB, `spawn review` tries three steps: (1) Cursor `cantrip-review` on Gemini Neon at your reasoning effort (the bracket pin only when that cannot be read), a different vendor from the Grok worker; (2) Antigravity `gemini-4-neon` at fixed `medium`, not fitted to your effort; (3) Cursor `grok-4.7` at fixed `xhigh` with `serviceTier: "default"` and `context=500k`, not fitted. Cursor work can move to Antigravity for this fallback chain only. `Upgrade your plan to continue` is not the report: the plugin moves the thread to the next step and messages you the replacement thread id; wait for that thread and read `bb thread output <id>`. Do not tell the user to upgrade. If no step is left, do not ask the user. Continue. Commit and propagate on the worker's verification, and say that independent review did not run. Do not poll: bb wakes you with a `[bb system] @thread:<id> completed` message when a spawned thread ends its turn, so after spawning, when nothing else is ready, end your turn. No `bb thread wait` loops, sleeps, or heartbeat automations; if you must block inside a turn, use `bb thread wait <id> --timeout 4m` and repeat it, because a wake-up after the prompt cache expired re-sends the whole conversation at full price. Act on the reviewer's output alone; a wake-up from the worker's fix round while the reviewer still runs needs no action. `CLEAN` passes. `ESCALATE` lists the findings left after two rounds; tell the same worker to fix the remaining findings. Do not ask the user whether to continue. The reviewer and worker message each other directly. The user authorized that messaging exception for this loop only.
+In BB, spawn `review` with the `spawn` tool and set `worker` to the contribute thread id. For a simple change you made yourself, set `worker` to your own thread id: the reviewer then messages you `REVIEW round N/2`; fix only those findings and reply to the reviewer, starting `FIXED round N` or `BLOCKED`. In BB, `spawn review` tries three steps: (1) Cursor `cantrip-review` on Gemini Neon at your reasoning effort (the bracket pin only when that cannot be read), a different vendor from the Grok worker; (2) Antigravity `gemini-4-neon` at fixed `medium`, not fitted to your effort; (3) Cursor `grok-4.7` at fixed `xhigh` with `serviceTier: "default"` and `context=500k`, not fitted. Cursor work can move to Antigravity for this fallback chain only. `Upgrade your plan to continue` is not the report: the plugin moves the thread to the next step and messages you the replacement thread id; wait for that thread and read `bb thread output <id>`. Do not tell the user to upgrade. If no step is left, do not ask the user. Continue. Commit and propagate on the worker's verification, and say that independent review did not run. Do not poll: bb wakes you with a `[bb system] @thread:<id> completed` message when a spawned thread ends its turn, so after spawning, when nothing else is ready, end your turn. No `bb thread wait` loops, sleeps, or heartbeat automations; if you must block inside a turn, use `bb thread wait <id> --timeout 4m` and repeat it, because a wake-up after the prompt cache expired re-sends the whole conversation at full price. Act on the reviewer's output alone; a wake-up from the worker's fix round while the reviewer still runs needs no action. `CLEAN` passes. `ESCALATE` lists the findings left after two rounds; tell the same worker to fix the remaining findings. Do not ask the user whether to continue. The reviewer and worker message each other directly. The user authorized that messaging exception for this loop only.
 
 In Cursor's Task tool, subagents cannot message a sibling, and Task has no resume. You are the relay for the findings. A fresh `cantrip-implement` loses its context, so carry the reviewer's findings in its assignment. Start the fix round without asking.
 

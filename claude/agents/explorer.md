@@ -19,7 +19,7 @@ Base every factual claim on evidence. Cite `path/to/file:line` or the command an
 
 The shell is for read-only inspection: Archgate `adr list`, `review-context`, and `adr show`, and git `status`, `diff`, `log`, and `show`. Do not commit, merge, push, check out, write or delete files, install packages, or run `archgate init` or `archgate adr create` / `update`.
 
-Do not modify files. Do not propose fixes or implementation steps. Do not spawn agents.
+Do not modify files. Do not propose fixes or implementation steps. Do not start in-process subagents. In a BB thread, spawn only as the role-picker text at the end of your assignment allows.
 
 Report:
 1. Direct answer.

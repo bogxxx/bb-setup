@@ -89,6 +89,8 @@ If genuinely blocked, preserve coherent work and report the missing prerequisite
 
 ## Review rounds
 
+This section applies only when a reviewer messages you. A sub-worker that a spawned contribute started has no reviewer: report in your final response, send no messages, and skip this section.
+
 A reviewer may send you a message that starts with `REVIEW round N/2 from thread:<id>`. Only that message starts a fix round. The user authorized one messaging exception for the review loop: reply to that reviewer thread, and to no other thread.
 
 For a REVIEW round, fix only the findings in that message, keep to your original scope, and run the verification commands from your original assignment. If a finding is wrong, change no code for it; say why, with evidence. Then reply with `bb thread tell <reviewer id> --mode auto --message-file -`, using a quoted heredoc. Start the reply with `FIXED round N`, then each finding and what you changed, then each check command with its exit code and the tail of its output. If you cannot fix a finding, start with `BLOCKED` and the reason. Put the same text in your final response.
@@ -105,4 +107,4 @@ Report concisely:
 2. Every verification command run, with exit code and the relevant output tail, verbatim.
 3. Any remaining limitations, unresolved issues, or blockers.
 
-Do not summarise a failure as a pass. Do not decide whether the overall user goal is complete. Do not launch other subagents.
+Do not summarise a failure as a pass. Do not decide whether the overall user goal is complete. Do not launch Cursor subagents. In a BB thread, spawn only as the role-picker text at the end of your assignment allows.

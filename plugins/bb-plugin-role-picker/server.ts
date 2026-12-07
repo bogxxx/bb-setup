@@ -68,6 +68,61 @@ function readRole(value: unknown): Role | null {
 }
 
 type SpawnName = "explore" | "contribute" | "plan" | "review";
+const spawnNameSchema = z.enum(["explore", "contribute", "plan", "review"]);
+
+/**
+ * A thread that spawn made. Depth 1 is a child of an orchestrator; depth 2 is a child of a spawned
+ * explore or contribute. The plugin's KV record (spawned:<threadId>) alone grants or limits spawn:
+ * a thread's metadata can be written by any client or by the thread's own agent.
+ */
+export type SpawnedRecord = { name: SpawnName; depth: 1 | 2; parent: string };
+
+const spawnedSchema = z.object({
+  name: spawnNameSchema,
+  depth: z.union([z.literal(1), z.literal(2)]),
+  parent: z.string().min(1),
+});
+
+export function readSpawned(value: unknown): SpawnedRecord | null {
+  const parsed = spawnedSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+export type SpawnPermission = { ok: true; depth: 1 | 2 } | { ok: false; text: string };
+
+/**
+ * Who may spawn what, and the depth the child lands at. A spawned record decides for its thread
+ * whatever role the thread reports, so a role change cannot widen spawn.
+ */
+export function spawnPermission(role: Role, spawned: SpawnedRecord | null, name: SpawnName): SpawnPermission {
+  const refuse = (text: string): SpawnPermission => ({ ok: false, text });
+  if (spawned) {
+    if (spawned.depth >= 2) return refuse("This thread was spawned by a spawned thread; it may not spawn.");
+    const allowed: SpawnName[] = spawned.name === "explore" ? ["explore"] : spawned.name === "contribute" ? ["explore", "contribute"] : [];
+    if (allowed.includes(name)) return { ok: true, depth: 2 };
+    if (spawned.name === "explore") return refuse("A spawned explore may spawn explore only.");
+    if (spawned.name === "contribute") return refuse("A spawned contribute may spawn explore or contribute only.");
+    return refuse("A spawned plan or review may not spawn.");
+  }
+  if (role === "orchestrator") return { ok: true, depth: 1 };
+  if (role === "interviewer") {
+    return name === "explore" ? { ok: true, depth: 1 } : refuse("The prompt generator may spawn explore only.");
+  }
+  return refuse("spawn is for the orchestrator role, the prompt generator (explore only), and spawned explore and contribute threads.");
+}
+
+/**
+ * A child's thread metadata. role stays regular so the Role control reads as before. The spawn
+ * fields show what the child is; the KV record is what spawn trusts.
+ */
+function childMetadata(spawned: SpawnedRecord) {
+  return { role: "regular", spawnedAs: spawned.name, spawnDepth: spawned.depth, spawnedBy: spawned.parent };
+}
+
+/** The spawn fields from a child's metadata. Instructions only: metadata can be written by anyone. */
+function spawnedFromMetadata(metadata: Record<string, unknown>): SpawnedRecord | null {
+  return readSpawned({ name: metadata.spawnedAs, depth: metadata.spawnDepth, parent: metadata.spawnedBy });
+}
 
 /** An agent file: the folder under the user's home and the file's name there. */
 interface AgentRef {
@@ -152,10 +207,34 @@ const REVIEW_ORDER: Record<string, string[]> = {
 
 const SAME_PROVIDER_REVIEW = new Set([...COPILOT_PROVIDERS, "acp-cursor"]);
 
+// A self-edit's worker is the orchestrator, so its own model decides the vendor. Copilot offers both
+// vendors, so a Claude orchestrator starts at Sol and a GPT one at Opus; the same-vendor step is dropped.
+const SELF_REVIEW_ORDER: Record<string, string[]> = {
+  "acp-github-copilot-cli": ["copilot-sol", "copilot-opus"],
+  "acp-github-copilot-sopra": ["copilot-sol", "copilot-opus"],
+};
+
+export type ModelVendor = "anthropic" | "openai" | "google" | "xai";
+
+/** The vendor behind a model id, or null when the id names none (such a step is then not filtered). */
+export function modelVendor(model: string | null | undefined): ModelVendor | null {
+  const id = model?.toLowerCase() ?? "";
+  if (/claude|opus|sonnet|haiku/.test(id)) return "anthropic";
+  if (/gemini/.test(id)) return "google";
+  if (/grok/.test(id)) return "xai";
+  if (/\bgpt\b|codex|^o[134](?:\b|-)/.test(id)) return "openai";
+  return null;
+}
+
 // Known trade-off, not changed: the Claude chain's Neon step and the Cursor chain's Neon step share
 // the block key acp-antigravity:gemini-4-neon. A Neon quota or refusal from either one also skips the other until it ends.
-export function reviewChain(parentProviderId: string): SpawnSpec[] {
-  const order = REVIEW_ORDER[parentProviderId] ?? ["gemini", "claude-opus", "codex"];
+/**
+ * selfEdit: the worker is the orchestrator's own thread. model is that orchestrator's model, or null when
+ * BB cannot read it; an unreadable model filters nothing.
+ */
+export function reviewChain(parentProviderId: string, selfEdit?: { model: string | null }): SpawnSpec[] {
+  const order = (selfEdit && SELF_REVIEW_ORDER[parentProviderId]) || REVIEW_ORDER[parentProviderId] || ["gemini", "claude-opus", "codex"];
+  const selfVendor = selfEdit ? modelVendor(selfEdit.model) : null;
   // Copilot and Cursor review their own work on another vendor's model; everyone else leaves their provider.
   const excluded = new Set<string>(SAME_PROVIDER_REVIEW.has(parentProviderId) ? [] : [parentProviderId]);
   const seen = new Set<string>();
@@ -168,6 +247,7 @@ export function reviewChain(parentProviderId: string): SpawnSpec[] {
       ? { ...base, providerId: parentProviderId }
       : base;
     if (excluded.has(spec.providerId)) continue;
+    if (selfVendor && modelVendor(spec.model ?? spec.blockModel) === selfVendor) continue;
     const key = `${spec.providerId}\u0000${reviewerModelKey(spec)}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -391,23 +471,52 @@ const INTERVIEWER_PROCEDURE = (ask: string) => [
   "Write it for an Orchestrator that has not seen this conversation: self-contained, imperative, no filler, nothing addressed back to the user.",
 ].join(" ");
 
-export function procedure(providerId: string, role: Role): string {
+export function procedure(providerId: string, role: Role, spawned: SpawnedRecord | null = null): string {
+  if (spawned) return childProcedure(providerId, spawned);
   if (role === "regular") {
-    return "Role: regular. This is the default thread: do the work in this session and use any agents or tools you need.";
+    return "Role: regular. This is the default thread: do the work in this session with your own tools. The spawn tool is for the Orchestrator, the prompt generator, and spawned explore and contribute threads; it refuses a regular thread.";
   }
   if (role === "interviewer") return INTERVIEWER_PROCEDURE(COPILOT_PROVIDERS.has(providerId) ? INTERVIEWER_ASK_CLI : INTERVIEWER_ASK_TOOL);
   return [
-    "You spawn only. Do not explore, plan, contribute, or review in this session yourself: delegate with spawn.",
+    "You delegate by default. You may do two things yourself: quick read-only lookups (a few files or commands) to scope work or check a report, and a simple change that meets the skip-plan bar below. Everything else goes through spawn: explore, plan, contribute, review.",
     "Call spawn with name explore, contribute, plan, or review. The assignment is only the task.",
     "Planning is the default: spawn plan before any contribute. Skip it only when ALL hold: the change is small (about one file or a few lines), the request is unambiguous, the approach is obvious with no design choices, and no exploration is needed to know where or what to edit. State the skip in one line. When in doubt, plan. Multi-file changes, new features, refactors, bug fixes with an unknown root cause, and cross-component behavior always get a plan. Sequence: explore (if needed), plan, contribute, review.",
+    "For a simple change, state in one line that you skip the plan and edit it yourself, make the change, run its check, then spawn review with worker set to your own thread id ($BB_THREAD_ID; run bb status if it is unset). That reviewer sends `REVIEW round N/2` to you: fix only those findings and reply with bb thread tell <reviewer id> --mode auto --message-file - and a quoted heredoc, starting with `FIXED round N` or `BLOCKED`. Act on its final CLEAN or ESCALATE. If your edit tool is missing or a guard denies the edit, spawn contribute instead.",
     PLAN_IS_DESIGN,
     "spawn returns the thread id as soon as the thread exists. " + ORCHESTRATOR_WAITING,
     "Do not name the model and do not say which agent it is. spawn reads that from the agent file.",
-    "explore may use the terminal. contribute is the only one that edits.",
+    "explore may use the terminal. contribute does every edit except the simple change you may make yourself.",
+    "Spawned explore and contribute threads may spawn their own helpers; you read only their reports.",
     "Review loop: spawn contribute first and read its report when bb wakes you. Then spawn review with worker set to the contribute thread id. The reviewer sends defects straight to that worker, which fixes them and replies, up to two rounds. A wake-up from the worker's fix round (output starting FIXED round or BLOCKED) while its reviewer is still running needs no action: end your turn again. Act on the reviewer's output alone: CLEAN, or ESCALATE with the findings left. On ESCALATE, tell the same worker to fix the remaining findings. Do not ask the user.",
     "Each review runs on a provider other than the worker's. " + CHAIN_MOVE + " Use the replacement's report instead. If a reviewer ends in error and no such message comes, spawn review again with the same worker; spawn skips providers that are out of quota.",
     SPAWN_FALLBACK,
   ].join(" ");
+}
+
+const NO_SPAWN = "Do not spawn: spawn and bb plugin run role-picker spawn refuse it for this thread.";
+
+/**
+ * What a spawned thread is for and what it may spawn. Only the record's name and depth are used,
+ * and both are enum values, so no text from the metadata reaches the instructions.
+ */
+function childProcedure(providerId: string, spawned: SpawnedRecord): string {
+  if (spawned.depth === 2 || spawned.name === "plan" || spawned.name === "review") {
+    const work = spawned.name === "explore" ? "Do the investigation in this session; do not edit files." : "Do the work in this session.";
+    return `Role: spawned ${spawned.name}. ${work} ${NO_SPAWN}`;
+  }
+  const fallback = COPILOT_PROVIDERS.has(providerId) ? " " + SPAWN_FALLBACK : "";
+  if (spawned.name === "explore") {
+    return [
+      "Role: spawned explore. Do the investigation in this session; do not edit files.",
+      "You may spawn explore, and only explore, for an independent sub-question that would otherwise be a long side trip: spawn with name explore, or bb plugin run role-picker spawn explore --assignment-file <path> when the spawn tool is missing. This is the only spawning you are authorized to do. Do not spawn contribute, plan, or review.",
+      "Block inside your turn until the child finishes: bb thread wait <id> --timeout 4m, repeated while it runs, then bb thread output <id>. Do not end your turn while a child runs: ending it reports to your parent. Fold the child's findings into your report.",
+    ].join(" ") + fallback;
+  }
+  return [
+    "Role: spawned contribute. You implement the assignment in this session.",
+    "You may spawn explore for a fact you need, or contribute for an independent sub-part that owns a disjoint set of files; never plan or review. Spawning is authorized for those two roles only. A sub-contribute edits the same workspace: name the exact files it owns in its assignment, do not touch them while it runs, and check its result before you report. You stay responsible for the whole change and for the review loop: the reviewer messages you, not your sub-worker.",
+    "Block inside your turn until a spawned thread finishes: bb thread wait <id> --timeout 4m, repeated, then bb thread output <id>. Do not end your turn while it runs.",
+  ].join(" ") + fallback;
 }
 
 const PLAN_IS_DESIGN =
@@ -427,20 +536,26 @@ const SPAWN_FALLBACK =
 const CHAIN_MOVE =
   "If a spawned plan or review stops on quota or replies Upgrade your plan to continue, that sentence is not the report. The plugin moves it to the next step and messages you the replacement thread id. Wait for that thread and read bb thread output <id>. Never tell the user to upgrade.";
 
-function reviewerProtocol(workerId: string, replaces?: string): string {
+/** selfEdit: the worker is the orchestrator's own thread, which made the change itself. */
+function reviewerProtocol(workerId: string, replaces?: string, selfEdit = false): string {
   return [
     ...(replaces
       ? ["You replace reviewer thread " + replaces + ", which stopped because its provider ran out of quota. First read bb thread output " + workerId + ". If the worker already answered a REVIEW round from " + replaces + ", review its current code and continue the round count from there."]
       : []),
-    "Review loop. You review the worker's change and send defects to the worker, not to the orchestrator.",
+    selfEdit
+      ? "Review loop. You review a change the orchestrator made itself, and send defects to that orchestrator: it is your worker here."
+      : "Review loop. You review the worker's change and send defects to the worker, not to the orchestrator.",
     "The user authorized one messaging exception for this loop only: you may message your worker, thread " + workerId + ", and no other thread.",
+    ...(selfEdit ? ["The orchestrator made this change itself. Send the REVIEW rounds to it as below, and nothing else."] : []),
     "Your own thread id is $BB_THREAD_ID; run bb status if it is unset. Use it only to name yourself in messages.",
     "Review the worker's diff against the assignment. Read files and run read-only git or diff commands only. Do not edit files.",
     "If you find no defects, end your turn with a final report that starts with CLEAN.",
     "If you find defects, send them to the worker in one message: bb thread tell " + workerId + " --mode auto --message-file -, with a quoted heredoc. The first line is `REVIEW round N/2 from thread:<your thread id>`, where N is 1 or 2. Then list each finding in severity order with path:line, the failure scenario, and the required correction.",
     "Then run bb thread wait " + workerId + " --timeout 4m, and repeat it while the worker is still running; never wait longer than 4 minutes per call, because the prompt cache expires after 5 minutes without a model call and every later call re-sends the whole conversation at full price. Then read bb thread output " + workerId + ". Go on only when it starts with FIXED round N or BLOCKED for the round you sent. If it does not, wait again, at most two more times. If the worker is idle and still has no FIXED or BLOCKED reply for your round, treat the round as BLOCKED. Then review the changed code again.",
     "Send at most two REVIEW rounds. If findings remain after the second fix, or the worker replies BLOCKED, end your turn with a final report that starts with ESCALATE and lists the findings left.",
-    "Send no other messages, acknowledgements, or thanks. Do not bb thread tell the orchestrator, even when bb status shows Parent notifications: stuck. Your final report is read by the orchestrator with bb thread output.",
+    selfEdit
+      ? "Send no other messages, acknowledgements, or thanks. Your final report is read by the orchestrator with bb thread output."
+      : "Send no other messages, acknowledgements, or thanks. Do not bb thread tell the orchestrator, even when bb status shows Parent notifications: stuck. Your final report is read by the orchestrator with bb thread output.",
   ].join("\n");
 }
 
@@ -452,6 +567,14 @@ function workerProtocol(): string {
     "Then reply with bb thread tell <reviewer id> --mode auto --message-file -, using a quoted heredoc. Start the reply with `FIXED round N`, then each finding and what you changed, then the check commands with exit codes and the tail of their output. If you cannot fix a finding, start the reply with `BLOCKED` and the reason. Put the same text in your final response.",
     "Do not decide that the task is complete, do not review the diff, and send no acknowledgements or thanks.",
     "Your final response is read by the orchestrator with bb thread output. Do not bb thread tell the orchestrator, even when bb status shows Parent notifications: stuck.",
+  ].join("\n");
+}
+
+// A contribute spawned by a spawned thread reports to its parent, which reviews nothing it did directly.
+function subWorkerProtocol(): string {
+  return [
+    "Your parent is a contribute thread. Report in your final response; you are not reviewed directly; send no messages.",
+    "Run the verification commands from your assignment and report each with its exit code and the tail of its output. Do not decide that the task is complete, and do not review the diff.",
   ].join("\n");
 }
 
@@ -474,12 +597,25 @@ export default async function plugin(bb: BbPluginApi) {
     return { role: readRole(defaultRole) ?? "regular", source: "default" };
   }
 
-  /** The reasoning level a thread runs at, or null when BB cannot read it. */
-  async function orchestratorLevel(threadId: string): Promise<string | null> {
+  // The plugin's private store. Quota blocks and chain records live here, and so do spawn records,
+  // which are the only record spawn trusts (see spawnPermission).
+  const kv = bb.storage.kv;
+  const reviewKey = (threadId: string) => `review:${threadId}`;
+  const planKey = (threadId: string) => `plan:${threadId}`;
+  const spawnedKey = (threadId: string) => `spawned:${threadId}`;
+
+  /** The spawn record the plugin wrote for this thread, or null when spawn did not start it. */
+  async function spawnedFor(threadId: string): Promise<SpawnedRecord | null> {
+    return readSpawned(await kv.get<unknown>(spawnedKey(threadId)));
+  }
+
+  /** The model and reasoning level a thread runs at, each null when BB cannot read it. One read serves both. */
+  async function orchestratorExecution(threadId: string): Promise<{ model: string | null; reasoningLevel: string | null }> {
     try {
-      return (await bb.sdk.threads.defaultExecutionOptions({ threadId }))?.reasoningLevel?.trim() || null;
+      const options = await bb.sdk.threads.defaultExecutionOptions({ threadId });
+      return { model: options?.model?.trim() || null, reasoningLevel: options?.reasoningLevel?.trim() || null };
     } catch {
-      return null;
+      return { model: null, reasoningLevel: null };
     }
   }
 
@@ -530,20 +666,18 @@ export default async function plugin(bb: BbPluginApi) {
     return { action: "proceed" };
   });
 
-  const spawnName = z.enum(["explore", "contribute", "plan", "review"]);
-
   bb.agents.registerTool({
     name: "spawn",
     description:
-      "Spawn one of the four agents: explore, contribute, plan, or review. Plan before any contribute unless the change is small and obvious. Returns the thread id immediately. A review takes the contribute thread id as worker and sends its defects straight to that worker. The orchestrator does no other work. The prompt generator role may call spawn with name explore only.",
+      "Spawn one of the four agents: explore, contribute, plan, or review. Plan before any contribute unless the change is small and obvious. Returns the thread id immediately. A review takes the contribute thread id as worker and sends its defects straight to that worker. The orchestrator delegates, and may make a simple change itself. A spawned explore may spawn explore; a spawned contribute may spawn explore or contribute; their children may not spawn. The prompt generator role may call spawn with name explore only.",
     instructions:
-      "Orchestrators delegate with spawn. If this spawn tool is missing (GitHub Copilot does not load BB plugin tools), run bb plugin run role-picker spawn <name> --assignment-file <path> [--worker <thr_id>] instead; it is identical. The only names are explore, contribute, plan, and review. contribute is the worker. plan only designs: root causes, logs, and investigation go to explore first, and plan gets the findings. Planning is the default: spawn plan before contribute, and skip it only when the change is small, unambiguous, obvious, and needs no exploration (state the skip in one line). spawn returns the thread id immediately, and bb wakes you when that thread ends its turn: end your turn instead of polling. Review loop: spawn contribute and read its report when woken; then spawn review with worker set to the contribute thread id. The reviewer sends defects to that worker and reports to you only at the end: CLEAN, or ESCALATE. Ignore wake-ups from the worker's fix rounds while its reviewer runs. Read bb thread output <id> before using a report. The prompt generator role may call spawn with name explore only. " +
+      "Orchestrators delegate with spawn. If this spawn tool is missing (GitHub Copilot does not load BB plugin tools), run bb plugin run role-picker spawn <name> --assignment-file <path> [--worker <thr_id>] instead; it is identical. The only names are explore, contribute, plan, and review. contribute is the worker. plan only designs: root causes, logs, and investigation go to explore first, and plan gets the findings. Planning is the default: spawn plan before contribute, and skip it only when the change is small, unambiguous, obvious, and needs no exploration (state the skip in one line). spawn returns the thread id immediately, and bb wakes you when that thread ends its turn: end your turn instead of polling. Review loop: spawn contribute and read its report when woken; then spawn review with worker set to the contribute thread id. The reviewer sends defects to that worker and reports to you only at the end: CLEAN, or ESCALATE. Ignore wake-ups from the worker's fix rounds while its reviewer runs. Read bb thread output <id> before using a report. A spawned explore may spawn explore; a spawned contribute may spawn explore or contribute; their children may not spawn. Spawning through this tool is authorized for the roles it allows. The prompt generator role may call spawn with name explore only. " +
         CHAIN_MOVE,
     presentation: {
       label: { pending: "Spawning agent", completed: "Spawned agent" },
     },
     parameters: z.object({
-      name: spawnName,
+      name: spawnNameSchema,
       assignment: z.string().min(1),
       worker: z.string().min(1).optional().describe("Required for review: the contribute thread id whose diff is reviewed. Not used by the other names."),
     }).strict(),
@@ -563,15 +697,14 @@ export default async function plugin(bb: BbPluginApi) {
       const ctx = { threadId };
       const parent = await bb.sdk.threads.get({ threadId: ctx.threadId });
       const mode = await roleForThread(ctx.threadId);
+      const spawned = await spawnedFor(ctx.threadId);
       const fail = (text: string): SpawnResult => ({ ok: false, text });
-      const allowed = mode.role === "orchestrator" || (mode.role === "interviewer" && name === "explore");
-      if (!allowed) {
-        return fail(mode.role === "interviewer"
-          ? "The prompt generator may spawn explore only."
-          : "spawn is only for the orchestrator role, or explore for the prompt generator.");
-      }
+      const permission = spawnPermission(mode.role, spawned, name);
+      if (!permission.ok) return fail(permission.text);
       const clean = (id: string) => id.trim().replace(/^@thread:/, "");
-      const whenDone = (id: string) => mode.role === "interviewer"
+      // A caller that blocks inside its turn (a spawned thread, the prompt generator) waits; it must not end its turn.
+      const blocks = spawned !== null || mode.role === "interviewer";
+      const whenDone = (id: string) => blocks
         ? [
           "Wait with bb thread wait " + id + " --timeout 4m, repeated while it is still running, then read bb thread output " + id + ".",
         ]
@@ -592,22 +725,27 @@ export default async function plugin(bb: BbPluginApi) {
       if (name === "review") {
         if (!worker) return fail("spawn review needs worker: the contribute thread id whose diff is reviewed.");
         if (!/^thr_[a-z0-9]+$/i.test(worker)) return fail(`spawn review worker must be a thread id like thr_xxx, got "${worker}".`);
-        if (worker === ctx.threadId) return fail("spawn review worker must not be the orchestrator's own thread.");
+        // worker may be the orchestrator's own thread: a change it made itself is reviewed the same way.
         const exists = await bb.sdk.threads.get({ threadId: worker }).then(() => true, () => false);
         if (!exists) return fail(`spawn review worker ${worker} was not found.`);
       }
       if (name === "review") {
+        const execution = await orchestratorExecution(ctx.threadId);
+        const selfEdit = worker === ctx.threadId;
         const record: ReviewRecord = {
           kind: "review",
           orchestratorId: ctx.threadId,
           worker,
           body,
-          chain: reviewChain(parent.providerId),
+          chain: reviewChain(parent.providerId, selfEdit ? { model: execution.model } : undefined),
           index: 0,
           projectId: parent.projectId,
           environmentId: parent.environmentId ?? null,
-          orchestratorLevel: await orchestratorLevel(ctx.threadId),
+          orchestratorLevel: execution.reasoningLevel,
         };
+        if (selfEdit && record.chain.length === 0) {
+          return fail(`No review provider on another vendor than ${execution.model ?? "the orchestrator's model"} is listed for a ${parent.providerId} self-edit. Independent review did not run. Do not ask the user. Continue, and commit and propagate on the worker's verification.`);
+        }
         const spawned = await spawnChainStep(record);
         if (!spawned) {
           return fail(`No reviewer is available: every review provider for a ${parent.providerId} worker (${chainProviders(record)}) is out of quota or unavailable. Independent review did not run. Do not ask the user. Continue, and commit and propagate on the worker's verification.`);
@@ -632,7 +770,7 @@ export default async function plugin(bb: BbPluginApi) {
           index: 0,
           projectId: parent.projectId,
           environmentId: parent.environmentId ?? null,
-          orchestratorLevel: await orchestratorLevel(ctx.threadId),
+          orchestratorLevel: (await orchestratorExecution(ctx.threadId)).reasoningLevel,
         };
         const spawned = await spawnChainStep(record);
         if (!spawned) {
@@ -651,16 +789,20 @@ export default async function plugin(bb: BbPluginApi) {
       const spec = spawnSpec(parent.providerId, name);
       const defined = spec.agent ? agentDefinition(spec.agent, (message) => bb.log.warn(message)) : undefined;
       // A planner runs at the orchestrator's effort, fitted to its model, unless the spec turns fitting off.
-      const level = name === "plan" ? await orchestratorLevel(ctx.threadId) : null;
+      const level = name === "plan" ? (await orchestratorExecution(ctx.threadId)).reasoningLevel : null;
       const catalog = level && spec.fitEffort !== false
         ? await catalogFor(spec.providerId, { projectId: parent.projectId, environmentId: parent.environmentId ?? null })
         : null;
       const pin = launchPin(spec, defined, level, catalog);
-      const protocol = name === "contribute" ? workerProtocol() : name === "plan" ? planProtocol() : "";
+      const childRecord: SpawnedRecord = { name, depth: permission.depth, parent: ctx.threadId };
+      const protocol = name === "contribute"
+        ? (permission.depth === 2 ? subWorkerProtocol() : workerProtocol())
+        : name === "plan" ? planProtocol() : "";
       const prompt = [
         defined?.body,
         "Assignment:\n" + body,
         protocol,
+        childProcedure(spec.providerId, childRecord),
       ].filter((part): part is string => Boolean(part)).join("\n\n");
 
       const child = await bb.sdk.threads.spawn({
@@ -677,9 +819,11 @@ export default async function plugin(bb: BbPluginApi) {
         ...(pin.reasoningLevel ? { reasoningLevel: pin.reasoningLevel } : {}),
         ...(pin.serviceTier ? { serviceTier: pin.serviceTier } : {}),
         ...(spec.sessionOptions ? { sessionOptions: spec.sessionOptions } : {}),
-        pluginMetadata: { role: "regular" },
+        pluginMetadata: childMetadata(childRecord),
         prompt,
       });
+      // Written right after spawn returns. A child that calls spawn before this lands has no record and is refused: the race fails closed.
+      await kv.set(spawnedKey(child.id), childRecord);
 
       return {
         ok: true,
@@ -731,8 +875,9 @@ export default async function plugin(bb: BbPluginApi) {
       const [command, ...rest] = argv;
       if (command === "show") {
         const found = await roleForThread(threadId);
+        const spawned = await spawnedFor(threadId);
         const thread = await bb.sdk.threads.get({ threadId });
-        return { exitCode: 0, stdout: `${procedure(thread.providerId, found.role)} Source: ${found.source}. ${APPLIES}\n` };
+        return { exitCode: 0, stdout: `${procedure(thread.providerId, found.role, spawned)} Source: ${found.source}. ${APPLIES}\n` };
       }
       if (command === "ask") {
         const args = parseAskArgs(rest);
@@ -769,7 +914,7 @@ export default async function plugin(bb: BbPluginApi) {
         return { exitCode: 0, stdout: formatAskOutput(askAnswers(payload, result.value)) };
       }
       if (command !== "spawn") return fail("Usage: bb roles show | bb roles spawn <explore|contribute|plan|review> (--assignment <text> | --assignment-file <path>) [--worker <thr_id>] | bb roles ask (--questions-stdin | --questions '<json>' | --questions-file <path>)", 2);
-      const parsedName = spawnName.safeParse(rest[0]);
+      const parsedName = spawnNameSchema.safeParse(rest[0]);
       if (!parsedName.success) return fail(`bb roles spawn needs a name: explore, contribute, plan, or review. Got "${rest[0] ?? ""}".`, 2);
       const options: Record<string, string> = {};
       for (let i = 1; i < rest.length; i++) {
@@ -799,10 +944,6 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   // Quota tracking. A step that failed on quota is skipped until its window resets.
-  const kv = bb.storage.kv;
-  const reviewKey = (threadId: string) => `review:${threadId}`;
-  const planKey = (threadId: string) => `plan:${threadId}`;
-
   /** The reason a stored block is still active, or null when there is none or it has expired. */
   async function activeBlock(key: string): Promise<string | null> {
     const stored = await kv.get<unknown>(key);
@@ -867,8 +1008,9 @@ export default async function plugin(bb: BbPluginApi) {
         catalog = catalogs.get(providerId) ?? null;
       }
       const { model, reasoningLevel, serviceTier } = launchPin(spec, defined, record.orchestratorLevel, catalog);
-      const protocol = kind === "plan" ? planProtocol() : reviewerProtocol(record.worker ?? "", replaces);
-      const prompt = [defined?.body, "Assignment:\n" + record.body, protocol]
+      const protocol = kind === "plan" ? planProtocol() : reviewerProtocol(record.worker ?? "", replaces, record.worker === record.orchestratorId);
+      const childRecord: SpawnedRecord = { name: kind, depth: 1, parent: record.orchestratorId };
+      const prompt = [defined?.body, "Assignment:\n" + record.body, protocol, childProcedure(providerId, childRecord)]
         .filter((part): part is string => Boolean(part))
         .join("\n\n");
       try {
@@ -886,7 +1028,7 @@ export default async function plugin(bb: BbPluginApi) {
           ...(reasoningLevel ? { reasoningLevel } : {}),
           ...(serviceTier ? { serviceTier } : {}),
           ...(spec.sessionOptions ? { sessionOptions: spec.sessionOptions } : {}),
-          pluginMetadata: { role: "regular" },
+          pluginMetadata: childMetadata(childRecord),
           prompt,
         });
         // A thread that starts in error is not a reviewer. Its record is never stored, so its later thread.failed finds nothing.
@@ -897,6 +1039,7 @@ export default async function plugin(bb: BbPluginApi) {
         }
         const stored = { ...record, index } satisfies ReviewRecord;
         await kv.set(kind === "plan" ? planKey(child.id) : reviewKey(child.id), stored);
+        await kv.set(spawnedKey(child.id), childRecord);
         return { id: child.id, status: child.status, providerId };
       } catch (error) {
         bb.log.warn(`${kind} spawn on ${providerId} failed: ${String(error)}`);
@@ -1044,12 +1187,13 @@ export default async function plugin(bb: BbPluginApi) {
     parameters: z.object({}).strict(),
     async execute(_input, ctx) {
       const found = await roleForThread(ctx.threadId);
+      const spawned = await spawnedFor(ctx.threadId);
       const thread = await bb.sdk.threads.get({ threadId: ctx.threadId });
       return {
         content: [
           {
             type: "text" as const,
-            text: `${procedure(thread.providerId, found.role)} Source: ${found.source}. ${APPLIES}`,
+            text: `${procedure(thread.providerId, found.role, spawned)} Source: ${found.source}. ${APPLIES}`,
           },
         ],
       };
@@ -1058,12 +1202,14 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.agents.configure((context) => {
     const saved = readRole(context.pluginMetadata.role);
-    const instructions = saved
-      ? procedure(context.provider.id, saved)
+    // Instructions only. configure is synchronous, so it reads the metadata; spawn still reads the KV record.
+    const spawned = spawnedFromMetadata(context.pluginMetadata);
+    const instructions = saved || spawned
+      ? procedure(context.provider.id, saved ?? "regular", spawned)
       : "No role is saved on this thread yet. Call role_choice (or run bb plugin run role-picker show if that tool is missing) and follow what it returns. Regular does the work in this session. Orchestrator delegates. Prompt generator interviews the user and writes a prompt for an Orchestrator thread; it does not edit.";
     // The tool list is fixed when the provider session is built, but the role can be saved
     // later (first dispatch, or a Role switch mid-session). Always expose spawn; execute()
-    // refuses it unless the live role is orchestrator.
+    // refuses it unless the caller's spawn permission allows it.
     return {
       tools: ["role_choice", "spawn"],
       skills: ["role-picker"],

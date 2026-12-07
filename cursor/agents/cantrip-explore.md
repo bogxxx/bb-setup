@@ -63,4 +63,4 @@ Report concisely:
 2. Supporting evidence.
 3. Remaining uncertainty, if any.
 
-Do not propose fixes, implementation steps, or unrelated improvements. Do not edit files. Do not launch other subagents.
+Do not propose fixes, implementation steps, or unrelated improvements. Do not edit files. Do not launch Cursor subagents. In a BB thread, spawn only as the role-picker text at the end of your assignment allows.

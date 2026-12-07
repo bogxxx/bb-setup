@@ -7,15 +7,21 @@ description: Read the composer Role control before development work. Use when ch
 
 Call the `role_choice` tool before a development task. Follow the role it returns. If `role_choice` is not in your tool list, run `bb plugin run role-picker show` instead.
 
-Regular is the default thread: it does the work in this session and may use any agents or tools it needs.
+Regular is the default thread: it does the work in this session with its own tools. The spawn tool refuses a regular thread.
 
-Orchestrator means spawn only. Call `spawn` with `name` set to `explore`, `contribute`, `plan`, or `review`. Those are the only four. Planning is the default: spawn `plan` before any `contribute`, and skip it only when the change is small (about one file or a few lines), unambiguous, has an obvious approach with no design choices, and needs no exploration. State the skip in one line. When in doubt, plan. `plan` designs and does not diagnose: root causes, CI or job logs, reproductions, and mapping unfamiliar code go to `explore` first, and `plan` gets the findings. `contribute` is the worker and the only one that edits. Explore may use the terminal. Every spawned agent starts with full access in BB.
+Orchestrator delegates. It may do quick read-only lookups itself, and it may make a simple change itself. Everything else goes through `spawn` with `name` set to `explore`, `contribute`, `plan`, or `review`. Those are the only four. Planning is the default: spawn `plan` before any `contribute`, and skip it only when the change is small (about one file or a few lines), unambiguous, has an obvious approach with no design choices, and needs no exploration. State the skip in one line. When in doubt, plan. For a simple change the orchestrator skips the plan, edits it itself, runs its check, then spawns `review` with `worker` set to its own thread id; the reviewer's `REVIEW round` messages go back to it. `plan` designs and does not diagnose: root causes, CI or job logs, reproductions, and mapping unfamiliar code go to `explore` first, and `plan` gets the findings. `contribute` is the worker and does every other edit. Explore may use the terminal. Every spawned agent starts with full access in BB.
 
 GitHub Copilot does not load BB plugin tools: it rejects bb's stdio tool bridge (`bb-bridge`), so `spawn` and `role_choice` never appear there. Use the terminal equivalent, which behaves identically: `bb plugin run role-picker spawn <explore|contribute|plan|review> --assignment-file <path> [--worker <thr_id>]` after writing the assignment file (see Writing the assignment below). Use this `bb plugin run` form rather than the `bb roles` shorthand: on Windows the shorthand can crash at exit (libuv assertion, non-zero exit code) even after the command succeeded, which invites a duplicate spawn. Never stop and report that `spawn` is missing.
 
 Prompt generator means interview the user and write a prompt for an Orchestrator thread. It is read-only: it asks questions with `AskUserQuestion` (on GitHub Copilot, with `bb roles ask`; see below), may call `spawn` with `name` set to `explore` only, and shows the final prompt in chat. It does not start a thread or write a file. On Cursor it runs `cantrip-interview`; on Claude Code, `interviewer`; on Copilot, `interviewer`.
 
 `spawn` returns the thread id as soon as the thread exists, and bb wakes the orchestrator with a `[bb system]` message when that thread ends its turn. The orchestrator ends its turn instead of polling, then reads the report with `bb thread output <id>` before using it. Polling is expensive: a wake-up after the prompt cache expired (5 minutes on Anthropic) re-sends the whole conversation at cache-write price. When an agent must block inside a turn (the reviewer, the prompt generator), it uses `bb thread wait <id> --timeout 4m` and repeats it.
+
+## Spawned threads
+
+A spawned `explore` may spawn `explore` only. A spawned `contribute` may spawn `explore` or `contribute`. Each of those children may spawn nothing. The plugin records which thread spawn started and how deep it sits, and refuses a spawn that exceeds that depth, whatever role the thread reports. A spawned `plan` or `review` never spawns.
+
+A thread that spawns a child waits for it inside its own turn with `bb thread wait <id> --timeout 4m`, repeated, then reads `bb thread output <id>`. It does not end its turn, because ending the turn would report the child as finished to the orchestrator.
 
 The provider and model menu does not list these roles. The Role control in the composer does. A running session keeps the instructions it started with until BB builds that provider session again.
 
