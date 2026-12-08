@@ -190,7 +190,7 @@ const REVIEWERS: Record<string, SpawnSpec> = {
 // No entry runs on the worker's provider, except Copilot and the Cursor chain below. No exact
 // provider and model pair appears twice, so two steps may share a provider when they use
 // separately limited models (Antigravity's Neon and Gemini fallback; Cursor Neon and Cursor Grok).
-// Copilot reviews inside itself on another vendor's model (the GPT worker gets Opus).
+// Copilot reviews inside itself on another vendor's model (the Gemini worker gets Opus).
 // A Cursor orchestrator tries Cursor Neon, then Antigravity Neon at fixed medium, then Cursor
 // Grok at fixed xhigh. The Neon block is keyed gemini-4-neon, so a Neon quota does not skip Grok.
 // Cursor work leaves Cursor only for that Antigravity step.
@@ -296,7 +296,7 @@ export function spawnSpec(parentProviderId: string, name: Exclude<SpawnName, "re
   if (COPILOT_PROVIDERS.has(parentProviderId)) {
     const copilot = {
       explore: { model: "claude-haiku-5.5-medium", reasoningLevel: "medium", sessionOptions: { agent: "explorer" } },
-      contribute: { model: "gpt-6.1-terra-medium", reasoningLevel: "medium", sessionOptions: { agent: "worker" } },
+      contribute: { model: "gemini-4-neon-medium", reasoningLevel: "medium", sessionOptions: { agent: "worker" } },
       plan: { model: "claude-opus-5.5-medium", reasoningLevel: "medium", sessionOptions: { agent: "planner" } },
     }[name];
     return { providerId: parentProviderId, ...copilot };

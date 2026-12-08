@@ -26,7 +26,7 @@ The reviewer is always a different model family from the worker that wrote the c
 | Provider | Worker | Reviewer |
 | --- | --- | --- |
 | Cursor | Grok 4.7 | Gemini Neon (`cantrip-review`) |
-| GitHub Copilot | GPT 6.1 Terra | Claude Opus 5.5 (`reviewer`) |
+| GitHub Copilot | Gemini 4 Neon | Claude Opus 5.5 (`reviewer`) |
 | Claude Code | Claude Haiku 5.5 | Gemini 4 Neon (Antigravity) |
 
 ## Review loop (every provider)
@@ -82,11 +82,11 @@ Confirmed catalog ids, all on the 1M context tier:
 | orchestrator | `claude-opus-5.5-medium` | medium |
 | explorer | `claude-haiku-5.5-medium` | medium |
 | planner | `claude-opus-5.5-medium` (in-process); BB `spawn plan` swaps the suffix to a listed `-<level>` id | medium (BB `spawn`: the orchestrator's, fitted) |
-| worker | `gpt-6.1-terra-medium` | medium |
+| worker | `gemini-4-neon-medium` | medium |
 | reviewer | `claude-opus-5.5-medium` (BB `spawn review` swaps the suffix as the planner does) | medium (BB `spawn`: the orchestrator's, fitted) |
 | interviewer (prompt generator) | `gpt-6.1-sol-medium` | medium |
 
-When you start or spawn a Copilot thread with a model, use the 1M catalog id, which carries a `-medium` suffix and no `-standard` (`gpt-6.1-terra-medium`, `claude-opus-5.5-medium`, `claude-haiku-5.5-medium`), and set the effort with the reasoning level. A bare id such as `gpt-6.1-terra` is not in the catalog and the thread silently falls back to `auto`. A `-standard` id runs the 200k tier. The bare ids in `~/.copilot/agents/*.agent.md` front matter are Copilot's own and stay bare.
+When you start or spawn a Copilot thread with a model, use the 1M catalog id, which carries a `-medium` suffix and no `-standard` (`gemini-4-neon-medium`, `claude-opus-5.5-medium`, `claude-haiku-5.5-medium`), and set the effort with the reasoning level. A bare id such as `gpt-6.1-terra` is not in the catalog and the thread silently falls back to `auto`. A `-standard` id runs the 200k tier. The bare ids in `~/.copilot/agents/*.agent.md` front matter are Copilot's own and stay bare.
 
 The reviewer tools are view, grep, glob, skill, bash, and powershell. Its shell is only for `bb thread tell`, `bb thread wait`, `bb thread output`, `bb status`, and read-only git and diff commands. It does not edit. The Copilot orchestrator spawns this agent by name. The BB `spawn` tool with name `review` sets provider `acp-github-copilot-cli`, model `claude-opus-5.5-medium` (or `claude-opus-5.5-<level>` when the catalog lists that id), reasoning level the orchestrator's (fitted to the listed levels; `medium` when it cannot be read), and `--option agent=reviewer`.
 
