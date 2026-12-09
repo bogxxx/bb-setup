@@ -34,22 +34,11 @@ export default async function plugin(bb: BbPluginApi) {
   };
   await computeRedirect();
   settings.onChange(() => void computeRedirect());
-  const wispr = new WisprClient(store, () => redirect);
-  bb.onDispose?.(() => wispr.close());
+  const wispr = new WisprClient(store, () => redirect, (message) => bb.log.warn(message));
 
-  // Tools are registered once per load, so the list comes from Wispr now, or from the last snapshot.
-  let tools = store.tools();
-  if (store.auth().tokens) {
-    try {
-      const live = await withTimeout(wispr.listTools(), LIVE_LIST_TIMEOUT_MS);
-      if (live.length > 0) {
-        tools = live;
-        store.saveTools(live);
-      }
-    } catch (error) {
-      bb.log.warn(`wispr-flow: could not list tools, using the snapshot (${tools.length}): ${String(error)}`);
-    }
-  }
+  // Tools are registered once per load from the snapshot that login and `bb wispr refresh` write.
+  // The load itself makes no network call.
+  const tools = store.tools();
   registerTools(bb, wispr, tools);
 
   bb.agents.contributeInstructions(() =>
@@ -128,6 +117,14 @@ export default async function plugin(bb: BbPluginApi) {
           async run(input) {
             const count = await finish(String(input.positionals.url));
             return { exitCode: 0, stdout: `Signed in. ${count} tools. Run bb plugin reload ${bb.pluginId} if this is the first sign-in or the list changed.` };
+          },
+        }),
+        refresh: cliCommand({
+          summary: "Fetch Wispr's tool list into the snapshot threads get after a plugin reload",
+          async run() {
+            const live = await cliCall(() => withTimeout(wispr.listTools(), LIVE_LIST_TIMEOUT_MS * 3));
+            store.saveTools(live);
+            return { exitCode: 0, stdout: `${live.length} tools saved. Run bb plugin reload ${bb.pluginId} to offer them to new threads.` };
           },
         }),
         tools: cliCommand({

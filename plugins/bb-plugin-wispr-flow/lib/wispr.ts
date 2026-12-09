@@ -185,35 +185,33 @@ export async function finishLogin(store: Store, redirect: string, code: string, 
   store.updateAuth({ state: undefined, codeVerifier: undefined });
 }
 
-/** One connected MCP client, reused across calls and rebuilt after a failure. */
+/**
+ * Wispr MCP calls. Each call opens its own connection and closes it, so no stream outlives
+ * the call, and every client and transport error is caught. The plugin runs inside the bb
+ * server, so an unhandled error here would take the whole server down.
+ */
 export class WisprClient {
-  private client: Promise<Client> | null = null;
-
   constructor(
     private readonly store: Store,
     private readonly redirect: () => string,
+    private readonly log: (message: string) => void = () => {},
   ) {}
 
-  private connect(): Promise<Client> {
-    if (!this.store.auth().tokens) return Promise.reject(new NeedsLoginError());
-    const client = new Client({ name: "bb-wispr-flow", version: "0.1.0" });
+  private async run<T>(fn: (client: Client) => Promise<T>): Promise<T> {
+    if (!this.store.auth().tokens) throw new NeedsLoginError();
+    const client = new Client({ name: "bb-wispr-flow", version: "0.1.1" });
     const transport = new StreamableHTTPClientTransport(new URL(WISPR_MCP_URL), {
       authProvider: new StoreAuthProvider(this.store, this.redirect(), false),
     });
-    return client.connect(transport).then(() => client);
-  }
-
-  private async run<T>(fn: (client: Client) => Promise<T>): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
-      this.client ??= this.connect();
-      try {
-        return await fn(await this.client);
-      } catch (error) {
-        const stale = this.client;
-        this.client = null;
-        await stale?.then((c) => c.close()).catch(() => {});
-        if (attempt > 0 || isLoginError(error)) throw normalizeError(error);
-      }
+    client.onerror = (error) => this.log(`wispr-flow client error: ${String((error as Error)?.message ?? error)}`);
+    transport.onerror = (error) => this.log(`wispr-flow transport error: ${String((error as Error)?.message ?? error)}`);
+    try {
+      await client.connect(transport);
+      return await fn(client);
+    } catch (error) {
+      throw normalizeError(error);
+    } finally {
+      await client.close().catch(() => {});
     }
   }
 
@@ -237,12 +235,6 @@ export class WisprClient {
       const result = await client.callTool({ name, arguments: args }, undefined, { signal, timeout: 300_000 });
       return { text: resultText(result), isError: result.isError === true };
     });
-  }
-
-  async close(): Promise<void> {
-    const client = this.client;
-    this.client = null;
-    await client?.then((c) => c.close()).catch(() => {});
   }
 }
 

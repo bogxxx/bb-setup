@@ -86,6 +86,12 @@
       "id": "thread-board",
       "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-thread-board",
       "enabled": true
+    },
+    {
+      "id": "wispr-flow",
+      "source": "https://github.com/bogxxx/bb-setup.git",
+      "enabled": false,
+      "subdirectory": "plugins/bb-plugin-wispr-flow"
     }
   ],
   "builtinsEnabled": {
