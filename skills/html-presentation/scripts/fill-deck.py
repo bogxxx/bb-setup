@@ -26,14 +26,17 @@ ACCENT = "var(--accent)"
 SURFACE = "var(--surface)"
 CHART_KEYS = {"type", "unit", "points"}
 POINT_KEYS = {"label", "value"}
-CHART_TYPES = {"bar", "line", "meters"}
+CHART_TYPES = {"bar", "line", "meters", "donut"}
+LAYOUT_TYPES = {"default", "cover", "section", "metrics", "quote", "comparison"}
+STAT_KEYS = {"value", "label", "note"}
+QUOTE_KEYS = {"text", "attribution"}
 BULLET_KEYS = {"text", "emph"}
 DATA_IMAGE_SRC = re.compile(
     r"^data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+$"
 )
 STRUCTURE_STYLE_RE = re.compile(
-    r"<style\b[^>]*\bid\s*=\s*(?:([\"'])deck-structure\1|deck-structure\b)",
-    re.IGNORECASE,
+    r"<style\b[^>]*\bid\s*=\s*(?:([\"'])deck-structure\1|deck-structure\b)[^>]*>.*?</style>",
+    re.IGNORECASE | re.DOTALL,
 )
 STRUCTURE_CSS = """
   .kicker {
@@ -174,6 +177,128 @@ STRUCTURE_CSS = """
   .slide-dense th,
   .slide-dense td {
     font-size: 16px;
+  }
+
+  .slide.layout-cover .slide-copy,
+  .slide.layout-section .slide-copy {
+    justify-content: center;
+    max-width: 960px;
+  }
+
+  .slide.layout-cover h1,
+  .slide.layout-cover[data-slide] h1 {
+    font-size: 60px;
+    line-height: 1.04;
+  }
+
+  .slide.layout-section h1,
+  .slide.layout-section[data-slide] h1 {
+    font-size: 52px;
+    line-height: 1.08;
+    border-left: 6px solid var(--accent);
+    padding-left: 24px;
+  }
+
+  .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 18px;
+    margin-top: 8px;
+  }
+
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--muted);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .stat-value {
+    font-family: var(--font-display);
+    font-size: 40px;
+    font-weight: 700;
+    line-height: 1.05;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stat-label {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .stat-note {
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .slide-quote {
+    margin: 12px 0 0;
+    padding: 20px 28px;
+    background: var(--surface);
+    border-left: 6px solid var(--accent);
+    border-radius: var(--radius);
+  }
+
+  .slide-quote p {
+    font-family: var(--font-display);
+    font-size: 30px;
+    line-height: 1.25;
+    margin: 0;
+  }
+
+  .slide-quote footer {
+    margin-top: 12px;
+    font-family: var(--font-mono);
+    font-size: 15px;
+    color: var(--muted);
+  }
+
+  @media print {
+    @page {
+      size: 1280px 720px;
+      margin: 0;
+    }
+    html, body {
+      height: auto;
+      overflow: visible;
+      background: var(--bg);
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .viewport {
+      display: block;
+      width: auto;
+      height: auto;
+      overflow: visible;
+    }
+    .stage {
+      width: 1280px;
+      height: auto;
+      transform: none !important;
+      overflow: visible;
+    }
+    .slide {
+      position: relative !important;
+      width: 1280px;
+      height: 720px;
+      opacity: 1 !important;
+      visibility: visible !important;
+      pointer-events: auto !important;
+      break-after: page;
+      page-break-after: always;
+    }
+    .slide:last-of-type {
+      break-after: auto;
+      page-break-after: auto;
+    }
+    .hud, .notes-drawer, .sr-only {
+      display: none !important;
+    }
   }
 """
 
@@ -316,7 +441,58 @@ def parse_slide(item, index):
         if error:
             return None, f"Slide {index} chart is invalid: {error}"
         slide["chart"] = chart
+    if "layout" in item:
+        layout = item["layout"]
+        if not isinstance(layout, str) or layout not in LAYOUT_TYPES:
+            return None, f"Slide {index} layout is invalid: must be one of {', '.join(sorted(LAYOUT_TYPES))}."
+        slide["layout"] = layout
+    if "stats" in item:
+        stats, error = parse_stats(item["stats"])
+        if error:
+            return None, f"Slide {index} stats are invalid: {error}"
+        slide["stats"] = stats
+    if "quote" in item:
+        quote, error = parse_quote(item["quote"])
+        if error:
+            return None, f"Slide {index} quote is invalid: {error}"
+        slide["quote"] = quote
     return slide, None
+
+
+def parse_stats(value):
+    if not isinstance(value, list) or len(value) == 0:
+        return None, "stats must be a non-empty list."
+    items = []
+    for item in value:
+        if not isinstance(item, dict) or set(item) - STAT_KEYS:
+            return None, "each stat must be an object with value and label."
+        val = item.get("value")
+        lbl = item.get("label")
+        if not isinstance(val, str) or not isinstance(lbl, str):
+            return None, "stat value and label must be strings."
+        parsed = {"value": val, "label": lbl}
+        if "note" in item:
+            note = item["note"]
+            if not isinstance(note, str):
+                return None, "stat note must be a string."
+            parsed["note"] = note
+        items.append(parsed)
+    return items, None
+
+
+def parse_quote(value):
+    if not isinstance(value, dict) or set(value) - QUOTE_KEYS:
+        return None, "quote must be an object with text and optional attribution."
+    text = value.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return None, "quote text must be a non-empty string."
+    parsed = {"text": text}
+    if "attribution" in value:
+        attr = value["attribution"]
+        if not isinstance(attr, str):
+            return None, "quote attribution must be a string."
+        parsed["attribution"] = attr
+    return parsed, None
 
 
 def parse_string_list(value, label):
@@ -363,7 +539,7 @@ def parse_chart(chart):
         return None, "chart has an unknown field."
     kind = chart.get("type")
     if kind not in CHART_TYPES:
-        return None, "type must be bar, line, or meters."
+        return None, "type must be bar, line, meters, or donut."
     unit = ""
     if "unit" in chart:
         unit = chart["unit"]
@@ -564,13 +740,97 @@ def render_meters(chart):
     return svg_wrap(height, chart_summary(chart), lines)
 
 
+def render_donut(chart):
+    points = chart["points"]
+    unit = chart["unit"]
+    total = sum(max(0.0, float(p["value"])) for p in points)
+    if total <= 0:
+        total = 1.0
+    cx, cy, r = 170.0, 120.0, 84.0
+    circ = 2.0 * math.pi * r
+    palette = [ACCENT, INK, MUTED, SURFACE]
+    lines = [
+        f'        <circle cx="{num(cx)}" cy="{num(cy)}" r="{num(r)}" '
+        f'fill="none" stroke="{SURFACE}" stroke-width="32"/>'
+    ]
+    offset = 0.0
+    for idx, point in enumerate(points):
+        val = max(0.0, float(point["value"]))
+        share = val / total
+        seg = share * circ
+        color = palette[idx % len(palette)]
+        opacity = "1" if idx < 3 else "0.65"
+        lines.append(
+            f'        <circle cx="{num(cx)}" cy="{num(cy)}" r="{num(r)}" '
+            f'fill="none" stroke="{color}" stroke-opacity="{opacity}" stroke-width="32" '
+            f'stroke-dasharray="{num(seg)} {num(circ)}" '
+            f'stroke-dashoffset="{num(-offset)}" '
+            f'transform="rotate(-90 {num(cx)} {num(cy)})"/>'
+        )
+        offset += seg
+    lines.append(
+        svg_text(cx, cy + 8, format_value(total, unit), INK, 26, anchor="middle", weight="700")
+    )
+    row_y = 44.0
+    for idx, point in enumerate(points):
+        val = max(0.0, float(point["value"]))
+        pct = round(100.0 * val / total)
+        color = palette[idx % len(palette)]
+        lines.append(svg_rect(340, row_y - 14, 18, 18, color, MUTED))
+        lines.append(svg_text(372, row_y + 1, point["label"], INK, 20))
+        lines.append(
+            svg_text(
+                970,
+                row_y + 1,
+                f"{format_value(point['value'], unit)} ({pct}%)",
+                MUTED,
+                20,
+                anchor="end",
+                weight="600",
+            )
+        )
+        row_y += 38.0
+    height = max(240, int(row_y + 16))
+    return svg_wrap(height, chart_summary(chart), lines)
+
+
 def render_chart(chart):
     kind = chart["type"]
     if kind == "bar":
         return render_bar(chart)
     if kind == "line":
         return render_line(chart)
+    if kind == "donut":
+        return render_donut(chart)
     return render_meters(chart)
+
+
+def render_stats(stats, indent):
+    if not stats:
+        return []
+    pad = " " * indent
+    lines = [f'{pad}<div class="stat-grid">']
+    for item in stats:
+        lines.append(f'{pad}  <div class="stat-card">')
+        lines.append(f'{pad}    <div class="stat-value">{html.escape(item["value"])}</div>')
+        lines.append(f'{pad}    <div class="stat-label">{html.escape(item["label"])}</div>')
+        if item.get("note"):
+            lines.append(f'{pad}    <div class="stat-note">{html.escape(item["note"])}</div>')
+        lines.append(f'{pad}  </div>')
+    lines.append(f'{pad}</div>')
+    return lines
+
+
+def render_quote(quote, indent):
+    if not quote:
+        return []
+    pad = " " * indent
+    lines = [f'{pad}<blockquote class="slide-quote">']
+    lines.append(f'{pad}  <p>{html.escape(quote["text"])}</p>')
+    if quote.get("attribution"):
+        lines.append(f'{pad}  <footer>— {html.escape(quote["attribution"])}</footer>')
+    lines.append(f'{pad}</blockquote>')
+    return lines
 
 
 def render_bullets(bullets, indent):
@@ -630,7 +890,13 @@ def render_table(rows, indent):
 
 def render_slide(slide, number, total):
     active = number == 1
-    class_name = "slide slide-dense is-active" if active else "slide slide-dense"
+    layout = slide.get("layout", "default")
+    classes = ["slide", "slide-dense"]
+    if layout != "default":
+        classes.append(f"layout-{layout}")
+    if active:
+        classes.append("is-active")
+    class_name = " ".join(classes)
     hidden = "false" if active else "true"
     inert = "" if active else " inert"
     lines = [
@@ -645,7 +911,10 @@ def render_slide(slide, number, total):
         lines.append(f'        <p class="kicker">{html.escape(slide["kicker"])}</p>')
     lines.append(f'        <h1 class="entrance">{html.escape(slide["title"])}</h1>')
     for line in slide["body"].splitlines():
-        lines.append(f'        <p class="entrance">{html.escape(line)}</p>')
+        if line.strip():
+            lines.append(f'        <p class="entrance">{html.escape(line)}</p>')
+    lines.extend(render_stats(slide.get("stats") or [], 8))
+    lines.extend(render_quote(slide.get("quote"), 8))
     bullets = slide.get("bullets") or []
     figures = slide_figures(slide)
     drawings = slide.get("drawings") or []
@@ -676,16 +945,16 @@ def render_slide(slide, number, total):
 
 
 def ensure_structure_style(document):
+    block = '<style id="deck-structure">' + STRUCTURE_CSS + "</style>"
     if STRUCTURE_STYLE_RE.search(document):
-        return document
-    block = '<style id="deck-structure">' + STRUCTURE_CSS + "</style>\n"
+        return STRUCTURE_STYLE_RE.sub(lambda _m: block, document, count=1)
     match = re.search(r"</head\s*>", document, re.IGNORECASE)
     if match:
-        return document[: match.start()] + block + document[match.start() :]
+        return document[: match.start()] + block + "\n" + document[match.start() :]
     match = re.search(r"<body\b", document, re.IGNORECASE)
     if match:
-        return document[: match.start()] + block + document[match.start() :]
-    return block + document
+        return document[: match.start()] + block + "\n" + document[match.start() :]
+    return block + "\n" + document
 
 
 def render_slides(slides):

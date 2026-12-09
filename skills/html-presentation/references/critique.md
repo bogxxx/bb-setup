@@ -31,3 +31,7 @@ On an interface, gaps follow the 4px and 8px steps or the 8px and 16px steps fro
 ## 5. Motion
 
 Duration, easing, and the kinds of transitions match the chosen mood. Motion stays restrained even in bold-poster: a short sequence, then still. Animation does not block keyboard or pointer input. Under reduced motion, the same actions happen with elements in their final state.
+
+## 6. Print & data legibility (decks)
+
+Verify that filled decks keep `@media print` in `<style id="deck-structure">` so browser Print → Save as PDF outputs one 1280×720 landscape page per slide without the HUD. Check that `stats` cards, `table` cells, and `chart` labels do not clip or collide.

@@ -403,5 +403,375 @@
       "reduced_motion": "every element in its final position immediately, with no transition and no entrance animation"
     },
     "avoid_when": "Avoid for reading-heavy decks, forms, or multi-panel productivity UIs. The block and the oversized type carry one idea. They fail when someone must read, fill a form, or scan several panels."
+  },
+  {
+    "slug": "midnight-executive",
+    "keywords": ["executive", "boardroom", "investor", "finance", "strategy", "dark", "navy", "gold", "pitch", "leadership"],
+    "type": {
+      "display": {
+        "stack": "Georgia, \"Iowan Old Style\", \"Palatino Linotype\", Palatino, serif",
+        "weight": "700",
+        "line_height": "1.06",
+        "tracking": "-0.01em",
+        "speaking": "60–76px",
+        "reading": "44–56px"
+      },
+      "heading": {
+        "stack": "Georgia, \"Iowan Old Style\", \"Palatino Linotype\", Palatino, serif",
+        "weight": "700",
+        "line_height": "1.14",
+        "speaking": "40–48px",
+        "reading": "32–40px"
+      },
+      "body": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "400",
+        "line_height": "1.45",
+        "speaking": "24px",
+        "reading": "18–20px"
+      },
+      "mono_meta": {
+        "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+        "weight": "500",
+        "line_height": "1.35",
+        "tracking": "0.06em",
+        "size": "16px",
+        "use": "quarter stamps, KPI labels, and table figures"
+      }
+    },
+    "color": {
+      "ground": "#0f172a",
+      "surface": "#1e293b",
+      "primary_ink": "#f8fafc",
+      "muted_ink": "#cbd5e1",
+      "border": "#475569",
+      "accent": "#d4a853",
+      "accent_ink": "#0f172a",
+      "semantic": "none",
+      "notes": "Reserve the gold accent for one headline rule, one KPI figure, or a primary callout. Keep surfaces calm deep slate with 1px borders."
+    },
+    "spacing": {
+      "base_unit": "8px",
+      "deck_margins": "64px horizontal and 56px vertical",
+      "gaps": "20px and 28px",
+      "interface_padding": "24px or 32px",
+      "radius": "6px",
+      "notes": "Generous breathing room around key metrics and executive summaries."
+    },
+    "motion": {
+      "duration": "300ms",
+      "easing": "cubic-bezier(0.4, 0, 0.2, 1)",
+      "allowed": "opacity and a 6px vertical settle. No bounce or flash.",
+      "reduced_motion": "final state immediately, with no transition and no entrance animation"
+    },
+    "avoid_when": "Avoid for playful consumer onboarding or print-first handouts. Best for boardrooms, investor reviews, and formal leadership updates."
+  },
+  {
+    "slug": "blueprint-tech",
+    "keywords": ["architecture", "system", "engineering", "blueprint", "diagram", "infrastructure", "cloud", "cad", "technical", "spec"],
+    "type": {
+      "display": {
+        "stack": "\"Segoe UI\", system-ui, -apple-system, Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "700",
+        "line_height": "1.05",
+        "tracking": "-0.02em",
+        "speaking": "56–72px",
+        "reading": "42–52px"
+      },
+      "heading": {
+        "stack": "\"Segoe UI\", system-ui, -apple-system, Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "600",
+        "line_height": "1.12",
+        "speaking": "40–48px",
+        "reading": "32–38px"
+      },
+      "body": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "400",
+        "line_height": "1.4",
+        "speaking": "24px",
+        "reading": "18–20px"
+      },
+      "mono_meta": {
+        "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+        "weight": "500",
+        "line_height": "1.35",
+        "tracking": "0.05em",
+        "size": "15–16px",
+        "use": "component IDs, protocols, latency figures, and diagram callouts"
+      }
+    },
+    "color": {
+      "ground": "#0c192c",
+      "surface": "#132642",
+      "primary_ink": "#eaf4ff",
+      "muted_ink": "#9fb8d6",
+      "border": "#365985",
+      "accent": "#38bdf8",
+      "accent_ink": "#0c192c",
+      "semantic": "none",
+      "notes": "Use crisp 1px structural borders and cyan for active paths, highlights, and primary data bars."
+    },
+    "spacing": {
+      "base_unit": "8px",
+      "deck_margins": "64px horizontal and 56px vertical",
+      "gaps": "16px and 24px",
+      "interface_padding": "20px or 24px",
+      "radius": "4px",
+      "notes": "Align boxes and diagrams to a visible grid rhythm."
+    },
+    "motion": {
+      "duration": "200ms",
+      "easing": "cubic-bezier(0.2, 0, 0, 1)",
+      "allowed": "opacity and crisp 8px linear shift. No overshoot.",
+      "reduced_motion": "final state immediately, with no transition and no entrance animation"
+    },
+    "avoid_when": "Avoid for lifestyle, editorial essays, or warm human stories. Built for systems architecture, cloud topology, and technical deep-dives."
+  },
+  {
+    "slug": "terminal-mono",
+    "keywords": ["developer", "cli", "code", "terminal", "devtools", "security", "linux", "hacker", "api", "backend"],
+    "type": {
+      "display": {
+        "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+        "weight": "700",
+        "line_height": "1.08",
+        "tracking": "-0.02em",
+        "speaking": "52–68px",
+        "reading": "40–48px"
+      },
+      "heading": {
+        "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+        "weight": "700",
+        "line_height": "1.15",
+        "speaking": "38–44px",
+        "reading": "30–36px"
+      },
+      "body": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "400",
+        "line_height": "1.42",
+        "speaking": "24px",
+        "reading": "18–20px"
+      },
+      "mono_meta": {
+        "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+        "weight": "500",
+        "line_height": "1.35",
+        "size": "15–16px",
+        "use": "commands, flags, exit codes, and inline code"
+      }
+    },
+    "color": {
+      "ground": "#111315",
+      "surface": "#1b1f23",
+      "primary_ink": "#e6edf3",
+      "muted_ink": "#9da7b3",
+      "border": "#3c444d",
+      "accent": "#4ade80",
+      "accent_ink": "#111315",
+      "semantic": "none",
+      "notes": "Monospace headings with readable sans body copy. Keep phosphor green for active indicators, prompts, and key metrics—never whole paragraphs."
+    },
+    "spacing": {
+      "base_unit": "8px",
+      "deck_margins": "64px horizontal and 56px vertical",
+      "gaps": "16px and 20px",
+      "interface_padding": "16px or 24px",
+      "radius": "4px",
+      "notes": "Tight, disciplined alignment with explicit borders on code or data panels."
+    },
+    "motion": {
+      "duration": "120ms",
+      "easing": "ease-out",
+      "allowed": "fast opacity snap. No float, zoom, or decorative stagger.",
+      "reduced_motion": "instant, with no transition and no entrance animation"
+    },
+    "avoid_when": "Avoid for non-technical audiences, executive finance decks, or brand marketing."
+  },
+  {
+    "slug": "nordic-minimal",
+    "keywords": ["minimal", "nordic", "scandinavian", "research", "strategy", "clean", "calm", "light", "academic", "consulting"],
+    "type": {
+      "display": {
+        "stack": "\"Helvetica Neue\", Helvetica, \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "line_height": "1.06",
+        "tracking": "-0.02em",
+        "speaking": "60–76px",
+        "reading": "44–56px"
+      },
+      "heading": {
+        "stack": "\"Helvetica Neue\", Helvetica, \"Segoe UI\", system-ui, sans-serif",
+        "weight": "600",
+        "line_height": "1.14",
+        "speaking": "40–48px",
+        "reading": "32–38px"
+      },
+      "body": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "400",
+        "line_height": "1.48",
+        "speaking": "24px",
+        "reading": "18–20px"
+      },
+      "mono_meta": {
+        "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+        "weight": "400",
+        "line_height": "1.35",
+        "tracking": "0.04em",
+        "size": "15–16px",
+        "use": "section indices, citations, and data units"
+      }
+    },
+    "color": {
+      "ground": "#f5f7fa",
+      "surface": "#ffffff",
+      "primary_ink": "#182230",
+      "muted_ink": "#526071",
+      "border": "#cbd5e1",
+      "accent": "#2563eb",
+      "accent_ink": "#ffffff",
+      "semantic": "none",
+      "notes": "Generous pale whitespace, crisp slate typography, and one cool blue accent for charts and focus states."
+    },
+    "spacing": {
+      "base_unit": "8px",
+      "deck_margins": "64px horizontal and 56px vertical",
+      "gaps": "24px and 32px",
+      "interface_padding": "24px or 32px",
+      "radius": "6px",
+      "notes": "Rely on whitespace and alignment before adding boxes."
+    },
+    "motion": {
+      "duration": "240ms",
+      "easing": "cubic-bezier(0.25, 0.1, 0.25, 1)",
+      "allowed": "opacity and a 6px glide. No dramatic scale.",
+      "reduced_motion": "final state immediately, with no transition and no entrance animation"
+    },
+    "avoid_when": "Avoid when a high-energy launch poster or dark-room keynote atmosphere is requested."
+  },
+  {
+    "slug": "botanical-calm",
+    "keywords": ["sustainability", "climate", "energy", "healthcare", "education", "wellness", "nature", "green", "esg", "impact"],
+    "type": {
+      "display": {
+        "stack": "Georgia, \"Iowan Old Style\", \"Palatino Linotype\", Palatino, serif",
+        "weight": "700",
+        "line_height": "1.08",
+        "tracking": "-0.01em",
+        "speaking": "58–74px",
+        "reading": "44–56px"
+      },
+      "heading": {
+        "stack": "Georgia, \"Iowan Old Style\", \"Palatino Linotype\", Palatino, serif",
+        "weight": "700",
+        "line_height": "1.16",
+        "speaking": "40–48px",
+        "reading": "32–38px"
+      },
+      "body": {
+        "stack": "\"Avenir Next\", \"Segoe UI\", system-ui, sans-serif",
+        "weight": "400",
+        "line_height": "1.48",
+        "speaking": "24px",
+        "reading": "18–20px"
+      },
+      "mono_meta": {
+        "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+        "weight": "400",
+        "line_height": "1.35",
+        "size": "15–16px",
+        "use": "dates, units, and source notes"
+      }
+    },
+    "color": {
+      "ground": "#f1f4ee",
+      "surface": "#fbfcf9",
+      "primary_ink": "#1a2820",
+      "muted_ink": "#4c5f53",
+      "border": "#8ea394",
+      "accent": "#2d6a4f",
+      "accent_ink": "#fbfcf9",
+      "semantic": "none",
+      "notes": "Soft sage paper ground with deep forest ink and accent. Keep diagrams organic and uncluttered."
+    },
+    "spacing": {
+      "base_unit": "8px",
+      "deck_margins": "64px horizontal and 56px vertical",
+      "gaps": "20px and 28px",
+      "interface_padding": "24px or 36px",
+      "radius": "10px",
+      "notes": "Calm open rhythm with rounded cards only for grouped evidence or stats."
+    },
+    "motion": {
+      "duration": "380ms",
+      "easing": "cubic-bezier(0.22, 0.8, 0.3, 1)",
+      "allowed": "gentle opacity fade and 6px rise. No abrupt snaps.",
+      "reduced_motion": "final state immediately, with no transition and no entrance animation"
+    },
+    "avoid_when": "Avoid for live ops dashboards, security consoles, or high-contrast dark-room product launches."
+  },
+  {
+    "slug": "electric-demo",
+    "keywords": ["ai", "ml", "demo", "showcase", "startup", "product-demo", "modern", "dark", "violet", "interactive"],
+    "type": {
+      "display": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "700",
+        "line_height": "1.02",
+        "tracking": "-0.025em",
+        "speaking": "60–78px",
+        "reading": "44–56px"
+      },
+      "heading": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "700",
+        "line_height": "1.1",
+        "speaking": "40–48px",
+        "reading": "32–40px"
+      },
+      "body": {
+        "stack": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "weight": "400",
+        "line_height": "1.4",
+        "speaking": "24px",
+        "reading": "18–20px"
+      },
+      "mono_meta": {
+        "stack": "ui-monospace, \"Cascadia Mono\", \"Segoe UI Mono\", Menlo, Consolas, monospace",
+        "weight": "500",
+        "line_height": "1.35",
+        "tracking": "0.04em",
+        "size": "15–16px",
+        "use": "benchmarks, model names, and demo tags"
+      }
+    },
+    "color": {
+      "ground": "#121122",
+      "surface": "#1c1b33",
+      "primary_ink": "#f2f1ff",
+      "muted_ink": "#b8b5d6",
+      "border": "#4a4678",
+      "accent": "#a78bfa",
+      "accent_ink": "#121122",
+      "semantic": "none",
+      "notes": "Deep indigo canvas with crisp violet highlight. Avoid neon glow blur; rely on contrast and sharp 1px borders."
+    },
+    "spacing": {
+      "base_unit": "8px",
+      "deck_margins": "64px horizontal and 56px vertical",
+      "gaps": "16px and 24px",
+      "interface_padding": "24px or 32px",
+      "radius": "8px",
+      "notes": "Strong headline-to-demo contrast with structured metric blocks."
+    },
+    "motion": {
+      "duration": "240ms",
+      "easing": "cubic-bezier(0.16, 1, 0.3, 1)",
+      "allowed": "opacity and 10px entrance slide. No continuous pulse.",
+      "reduced_motion": "final state immediately, with no transition and no entrance animation"
+    },
+    "avoid_when": "Avoid for print handouts, legal/compliance briefs, or bright-room reading documents."
   }
 ]

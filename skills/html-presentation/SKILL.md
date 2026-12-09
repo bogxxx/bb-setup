@@ -1,36 +1,57 @@
 ---
 name: html-presentation
-description: "Build a presentation as a standalone single-file 16:9 HTML slide deck with speaker notes, or build a deliberate web interface screen. Use when the user asks for a presentation, slides, a talk deck, or a designed HTML screen. Leave a written slide-by-slide brief to slide-brief, a .pptx or .potx file to the Office skill, a chat chart to inline-vis, and a motion explainer to animation."
+description: "Build a presentation as a standalone single-file 16:9 HTML slide deck with speaker notes, visual mood previews, charts, and print-to-PDF support, or build a deliberate web interface screen. Use when the user asks for a presentation, slides, a talk deck, or a designed HTML screen. Leave a written slide-by-slide brief to slide-brief, a .pptx or .potx file to the Office skill, a chat chart to inline-vis, and a motion explainer to animation."
 ---
 
 # HTML presentation
 
-Build a standalone 16:9 HTML slide deck or a web interface screen. Think through the audience, the structure, and the emphasis. The scripts do the mechanical file work so the stage stays fixed and the source data does not have to be retyped by hand.
+Build a standalone 16:9 HTML slide deck or a deliberate web interface screen. Think through the audience, narrative arc, hierarchy, and emphasis. The bundled stdlib Python scripts handle mood lookup, visual previews, stage copying, source import, and slide rendering so the stage stays fixed and source data is never retyped by hand.
 
 This is not a slide-brief, a pptx presentation, an inline-vis chat chart, an animation scene, a Canvas board, a BB Docs document, or a web-artifacts-builder app.
 
 ## How to work
 
-Decide the mood, the hierarchy, and what each slide must communicate. Use the scripts for the file operations. After they write the file, read it and change emphasis, order, or wording where the result is unclear. Keep every fact, list, table, embedded image, and drawing from the source.
+Decide the mood, the hierarchy, and what each slide or screen must communicate. Use the scripts for file operations. After they write the file, inspect it and refine emphasis, layout, order, or wording where unclear. Keep every fact, list, table, embedded image, and drawing from any source deck.
 
 Replace `/PATH/TO/THIS/SKILL` with this skill's directory.
 
-- `python3 /PATH/TO/THIS/SKILL/scripts/pick.py "<query>"` or `--mood <slug>` prints one mood.
-- `python3 /PATH/TO/THIS/SKILL/scripts/build-decks.py --count N --dir <output-dir> "<query>"` copies the starter and sets the mood. Pass `--force` only to overwrite.
-- `python3 /PATH/TO/THIS/SKILL/scripts/import-source.py <source.html> <slides.json>` reads an existing HTML deck into slides.json, including lists, emphasis, tables, embedded images, and inline drawings.
-- `python3 /PATH/TO/THIS/SKILL/scripts/fill-deck.py <deck.html> <slides.json>` renders that record: bullets, emphasis, tables, figures, drawings, and a chart when you add one.
+- **Browse or pick moods (12 curated themes):**
+  - `python3 /PATH/TO/THIS/SKILL/scripts/pick.py --list` prints the compact 12-mood index.
+  - `python3 /PATH/TO/THIS/SKILL/scripts/pick.py "<query>" [--top N]` or `--mood <slug>` prints full tokens for one or more moods.
+- **Visual direction preview (optional, before building a full deck):**
+  - `python3 /PATH/TO/THIS/SKILL/scripts/preview-moods.py --dir <output-dir> [--count 3] [--moods a,b,c] [--title "..."] "<query>"` writes a standalone `mood-previews.html` comparing candidate moods side-by-side.
+- **Create deck file(s):**
+  - `python3 /PATH/TO/THIS/SKILL/scripts/build-decks.py --count N --dir <output-dir> "<query>"` (or `--mood <slug>`) copies the starter and sets each deck's mood CSS variables. Pass `--force` only to overwrite.
+- **Import an existing HTML deck (preserves data):**
+  - `python3 /PATH/TO/THIS/SKILL/scripts/import-source.py <source.html> <slides.json>` reads an existing HTML deck into `slides.json`, keeping lists, emphasis, tables, embedded images, and inline SVG drawings.
+- **Render slides & print-to-PDF styles:**
+  - `python3 /PATH/TO/THIS/SKILL/scripts/fill-deck.py <deck.html> <slides.json>` renders each slide and injects `@media print` rules for browser Print → Save as PDF.
 
-A chart object has `type` of `bar`, `line`, or `meters`, an optional `unit`, and `points` of `{label, value}`.
+### Slide JSON fields
 
-Open references/deck-contract.md when you change the stage, keyboard, or notes behavior. Open references/critique.md when you check the written file. Open references/interface-contract.md for an interface screen.
+Required: `title`, `body`, `notes`. Optional:
+- `kicker`: short uppercase eyebrow label.
+- `layout`: `default`, `cover`, `section`, `metrics`, `quote`, or `comparison`.
+- `bullets`: `[{text, emph?}]` (paired with `figures`/`drawings`/`table`, renders two-column split).
+- `stats`: `[{value, label, note?}]` (KPI metric cards with tabular numerals).
+- `quote`: `{text, attribution?}` (pull-quote block).
+- `table`: `[[cell, ...], ...]`, `figures`: `[src, ...]`, `drawings`: `["<svg ...>"]`.
+- `chart`: `{type: "bar" | "line" | "meters" | "donut", unit?, points: [{label, value}]}`.
+
+### References (open only when needed)
+
+- `references/design-patterns.md` — slide storytelling, layout & chart selection matrix, 10-point UI/UX checklist, and anti-patterns.
+- `references/deck-contract.md` — 1280×720 stage, keyboard map, hash, HUD, speaker notes, density, and print/PDF invariants.
+- `references/interface-contract.md` — responsive layout, compact/spacious density, states, and token rules for a web interface screen.
+- `references/critique.md` — ordered post-build check (accessibility, hierarchy, contrast, density, motion, print/data legibility).
 
 ## Completion
 
-The deck file is on disk and its slides still contain the source data. The reply names the paths and what you changed. Do not paste the deck HTML or the image data into the reply.
+The deck (or screen / preview) file is on disk and preserves all source data. The reply names the file paths, the chosen mood(s), and what changed. Do not paste full deck HTML or base64 image data into the reply.
 
 ## Rules
 
-- No network, CDN, font links, stock photos, or packages.
-- No standalone token files unless asked.
+- No network, CDN, font links, stock photos, or package installs.
+- No standalone token files (`MASTER.md`, `tokens.json`, `theme.css`) unless asked.
 - Do not write outside the requested directory.
-- Do not edit assets/deck-starter.html. The scripts copy it.
+- Do not edit `assets/deck-starter.html`. The scripts copy it.

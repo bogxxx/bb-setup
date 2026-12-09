@@ -156,9 +156,9 @@ def apply_root(html, values):
     return html[: match.start()] + block + html[match.end() :]
 
 
-def choose_slugs(first, count):
+def choose_slugs(first, count, available_slugs):
     slugs = [first]
-    for slug in SLUG_ORDER:
+    for slug in available_slugs:
         if len(slugs) == count:
             break
         if slug not in slugs:
@@ -204,7 +204,7 @@ def main(argv=None):
         first = pick.match_query(args.query)
         query = args.query
 
-    slugs = choose_slugs(first, args.count)
+    slugs = choose_slugs(first, args.count, list(moods.keys()))
     if slugs is None or any(slug not in moods for slug in slugs):
         print(f"Cannot choose {args.count} distinct moods.", file=sys.stderr)
         return 1

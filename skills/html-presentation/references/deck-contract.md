@@ -49,3 +49,7 @@ Reading density: the slide is self-contained prose, callouts, or a compact table
 ## Motion
 
 Use the duration, easing, and allowed transitions from the mood in `assets/moods.json` for the slug printed with that file. Motion must not block keyboard or pointer input. Under `prefers-reduced-motion: reduce`, disable slide transitions and entrance animations and show each slide in its final state.
+
+## Print / PDF export
+
+`fill-deck.py` injects `@media print` rules inside `<style id="deck-structure">` (`@page { size: 1280px 720px; margin: 0; }`, HUD and notes hidden, all slides visible, `print-color-adjust: exact`). Users export to PDF via browser Print → Save as PDF with no external tools.
