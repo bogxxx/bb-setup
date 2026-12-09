@@ -21,6 +21,8 @@ const COLUMN_OF: Record<string, string> = {
   codex: "codex",
   "acp-github-copilot-cli": "copilot",
   "acp-cursor": "cursor",
+  // Grok Build replaced Cursor and runs on the Cursor account.
+  "acp-grok": "cursor",
   "acp-antigravity": "antigravity",
   gemini: "gemini",
   "acp-gemini": "gemini",
@@ -292,7 +294,7 @@ export function cursorUsageByHost(dataDir: string, byConversation: Readonly<Reco
        JOIN threads t ON t.id = e.thread_id
        JOIN environments env ON env.id = t.environment_id
        JOIN hosts h ON h.id = env.host_id
-       WHERE e.type = 'thread/identity' AND e.provider_thread_id IS NOT NULL AND e.provider_thread_id != '' AND t.provider_id = 'acp-cursor'`,
+       WHERE e.type = 'thread/identity' AND e.provider_thread_id IS NOT NULL AND e.provider_thread_id != '' AND t.provider_id IN ('acp-cursor', 'acp-grok')`,
     )) {
       const conversationId = String(row.conversation_id ?? "");
       const id = String(row.host_id ?? "");

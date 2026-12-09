@@ -47,7 +47,7 @@ describe("cursor column", () => {
     const m = matrixView(report, "7d");
     const column = m.columns.findIndex((c) => c.provider === "cursor");
     expect(column).toBeGreaterThan(-1);
-    expect(m.columns[column]!.title).toBe("Cursor");
+    expect(m.columns[column]!.title).toBe("Grok Build");
     expect(m.columns[column]!.account).toBeNull();
     const row = m.rows.find((r) => r.id === "host_cpc")!;
     expect(row.cells[column]!.text).toBe(tokensM(0));

@@ -89,6 +89,8 @@ export function clock(at: string, now: number, timeZone?: string): string {
 
 const PROVIDER_NAMES: Record<string, string> = {
   antigravity: "Gravity",
+  // Grok Build replaced Cursor; the Cursor account is its plan.
+  cursor: "Grok Build",
   opencode: "OpenCode",
   openai: "OpenAI",
   omp: "omp",

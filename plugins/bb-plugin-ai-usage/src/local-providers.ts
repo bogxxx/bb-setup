@@ -8,7 +8,7 @@ import path from "node:path";
 import { stepLimit } from "./budget.js";
 import { cursorStateFile } from "./cursor-disk.js";
 import { periodStartMs } from "./cursor-usage.js";
-import type { MatrixCell, Quota, Report, Share, TeamAccount, Usage, Window } from "./report.js";
+import type { MatrixCell, MatrixColumn, Quota, Report, Share, TeamAccount, Usage, Window } from "./report.js";
 
 const require = createRequire(import.meta.url);
 
@@ -1519,6 +1519,56 @@ export function foldUnknownLogins(report: Report): void {
     }
   }
   report.team.providers = report.team.providers.filter((group) => group.accounts.length > 0);
+}
+
+/**
+ * Grok Build replaced Cursor and signs in with the Cursor account, so its plan is the Cursor card.
+ * A Grok login with no limit reading is that same Grok Build, not a subscription of its own: its card
+ * and its "no reading" notice go, and its matrix column is added into the Cursor column. A Grok login
+ * that reports limits stays.
+ */
+export function foldGrokIntoCursor(report: Report): void {
+  const unread = (account: TeamAccount) => (account.quota?.windows.length ?? 0) === 0;
+  const dropped = new Set<string>();
+  for (const group of report.team.providers) {
+    if (group.provider !== "grok") continue;
+    for (const account of group.accounts) {
+      if (!unread(account)) continue;
+      dropped.add(account.name);
+      dropped.add(account.label);
+    }
+    group.accounts = group.accounts.filter((account) => !unread(account));
+  }
+  report.team.providers = report.team.providers.filter((group) => group.accounts.length > 0);
+  const kept = new Set(report.team.providers.filter((group) => group.provider === "grok").flatMap((group) => group.accounts.flatMap((a) => [a.name, a.label])));
+  report.attention = report.attention.filter((a) => a.provider !== "grok" || a.kind !== "no_reading" || [a.name, a.account].some((name) => name !== null && kept.has(name)));
+  const matrix = report.team.matrix;
+  const loose = (c: MatrixColumn) => c.provider === "grok" && !kept.has(c.name) && (c.label === null || !kept.has(c.label));
+  for (let from = matrix.columns.findIndex(loose); from !== -1; from = matrix.columns.findIndex(loose)) {
+    const to = matrix.columns.findIndex((c) => c.provider === "cursor");
+    if (to === -1) {
+      const column = matrix.columns[from]!;
+      column.provider = "cursor";
+      column.name = "Cursor";
+      column.label = null;
+      continue;
+    }
+    for (const row of matrix.rows) {
+      const into = row.cells[to];
+      const extra = row.cells[from];
+      if (into !== undefined && extra !== undefined) {
+        into.usage = addUsage(cellTotal(into), cellTotal(extra));
+        into.burn = null;
+        into.burn_share = null;
+      }
+      row.cells.splice(from, 1);
+    }
+    const into = matrix.columns[to]!;
+    const extra = matrix.columns[from]!;
+    into.usage = addUsage(into.burn ?? into.usage, extra.burn ?? extra.usage);
+    into.burn = null;
+    matrix.columns.splice(from, 1);
+  }
 }
 
 function asLogin(provider: string, account: TeamAccount): HostLogin {

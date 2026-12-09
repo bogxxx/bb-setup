@@ -14,7 +14,7 @@ import { Refresher, refreshTargets, retryWithBackoff } from "./src/schedule.js";
 import { autoInstallable, installRefusal, NOTHING_COLLECTED, phaseOf, shownPhase, type HostFacts } from "./src/phase.js";
 import { cursorUsageByHost, fillMatrixFromBurn, mergeCopilotColumns, type HostName } from "./src/burn-matrix.js";
 import { applyCursorUsage, coveredCursorPeriods, reusableCursorSplit, setCursorAccountUsage, type CursorPeriod } from "./src/cursor-usage.js";
-import { machineInMatrix } from "./src/local-providers.js";
+import { foldGrokIntoCursor, machineInMatrix } from "./src/local-providers.js";
 import { readReport, SchemaError, type Report, type Usage } from "./src/report.js";
 import { applyPool, poolStatusSchema, type PoolStatus } from "./src/pool.js";
 import { nextShown, reportForClient } from "./src/shown.js";
@@ -398,6 +398,8 @@ export default async function plugin(bb: BbPluginApi) {
       const fallbackUser = !hasUser && machine.status === "connected" ? (cache(machine.id).probe?.user ?? (await probeHost(machine.id))?.user ?? "") : "";
       mergeMachine(next, machine, reading, snap, fallbackUser, { showProfileSeats: showBbCopilotSeats });
     }
+    // A machine's Grok sign-in with no limit reading is Grok Build on the Cursor account, not a card of its own.
+    foldGrokIntoCursor(next);
     const now = Date.now();
     try {
       fillMatrixFromBurn(next, bb.server.experimental_dataDir, now, list.hosts.map((h) => ({ id: h.id, name: h.name })));
