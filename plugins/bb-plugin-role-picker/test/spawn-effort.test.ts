@@ -171,7 +171,7 @@ describe("Grok plan and review start on Antigravity Neon and fall back", () => {
     expect(env.kv.has("quota-blocked:acp-antigravity:gemini-4-neon")).toBe(true);
     expect(env.spawned[1]).toMatchObject({
       providerId: "acp-grok",
-      model: "grok-4.7",
+      model: "grok-4.7[context=500k]",
       reasoningLevel: "xhigh",
     });
     expect(env.spawned[1].serviceTier).toBeUndefined();

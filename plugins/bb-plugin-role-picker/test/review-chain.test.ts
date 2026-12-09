@@ -11,7 +11,7 @@ describe("reviewChain", () => {
       ["acp-antigravity", "gemini-4-neon"],
       ["acp-github-copilot-cli", "gpt-6.1-sol-medium"],
       ["acp-antigravity", ANTIGRAVITY_GEMINI_FALLBACK],
-      ["acp-grok", "grok-4.7"],
+      ["acp-grok", "grok-4.7[context=500k]"],
     ]);
     expect(reviewChain("claude-code")[0]).toMatchObject({
       providerId: "acp-antigravity",
@@ -34,7 +34,7 @@ describe("reviewChain", () => {
     expect(pairs("acp-grok")).toEqual([
       ["acp-antigravity", "gemini-4-neon"],
       ["acp-github-copilot-cli", "gpt-6.1-sol-medium"],
-      ["acp-grok", "grok-4.7"],
+      ["acp-grok", "grok-4.7[context=500k]"],
     ]);
     const chain = reviewChain("acp-grok");
     expect(chain[0]).toMatchObject({
@@ -48,7 +48,7 @@ describe("reviewChain", () => {
     expect(chain[0].sessionOptions).toBeUndefined();
     expect(chain[2]).toMatchObject({
       providerId: "acp-grok",
-      model: "grok-4.7",
+      model: "grok-4.7[context=500k]",
       reasoningLevel: "xhigh",
       fitEffort: false,
       agent: { dir: ".cursor", name: "cantrip-review.md" },

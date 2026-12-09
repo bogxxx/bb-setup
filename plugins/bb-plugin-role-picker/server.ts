@@ -154,6 +154,11 @@ const COPILOT_PROVIDERS = new Set(["acp-github-copilot-cli", "acp-github-copilot
 // Grok Build. bb 0.51.0 removed acp-cursor and made this its replacement; the cantrip agents run here.
 export const GROK_PROVIDER = "acp-grok";
 
+// Grok 4.7 at its largest context window (256k standard, 500k long). Grok Build reads a setting in the
+// model id as model[setting=value]; context picks the window, and the agent confirms it with
+// context_window_selection. Spawns always take the largest window, as Copilot spawns take 1M.
+export const GROK_MODEL = "grok-4.7[context=500k]";
+
 // The second Gemini on Antigravity, the third reviewer for a Claude worker. It must differ from
 // REVIEWERS.gemini.model, or reviewChain's dedup drops this step. Change it here only.
 // Not in the current Antigravity catalog; a start refusal moves the chain past it (see thread.failed).
@@ -167,11 +172,11 @@ const REVIEWERS: Record<string, SpawnSpec> = {
   "gemini-alt": { providerId: "acp-antigravity", model: ANTIGRAVITY_GEMINI_FALLBACK, reasoningLevel: "medium" },
   "claude-opus": { providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "medium" },
   codex: { providerId: "codex", model: "gpt-6.1-sol", reasoningLevel: "medium" },
-  // Grok Build (acp-grok) replaced acp-cursor in bb 0.51.0. It offers grok-4.7 only, so cantrip-review
-  // keeps its instructions but runs on Grok at a fixed xhigh. Grok Build has no service tiers.
+  // Grok Build (acp-grok) replaced acp-cursor in bb 0.51.0. cantrip-review keeps its instructions
+  // but runs on Grok 4.7 (500k window) at a fixed xhigh. No service tier.
   grok: {
     providerId: GROK_PROVIDER,
-    model: "grok-4.7",
+    model: GROK_MODEL,
     reasoningLevel: "xhigh",
     agent: { dir: ".cursor", name: "cantrip-review.md" },
     fitEffort: false,
@@ -283,7 +288,7 @@ export function spawnSpec(parentProviderId: string, name: Exclude<SpawnName, "re
       plan: "cantrip-plan.md",
     }[name];
     // cantrip-plan.md pins Gemini Neon, which Grok Build does not offer; plan uses planChain instead.
-    return { providerId: GROK_PROVIDER, model: "grok-4.7", agent: { dir: ".cursor", name: agent } };
+    return { providerId: GROK_PROVIDER, model: GROK_MODEL, agent: { dir: ".cursor", name: agent } };
   }
   if (parentProviderId === "claude-code") {
     const claude = {
@@ -318,7 +323,7 @@ export function planChain(parentProviderId: string): SpawnSpec[] {
     },
     {
       providerId: GROK_PROVIDER,
-      model: "grok-4.7",
+      model: GROK_MODEL,
       reasoningLevel: "xhigh",
       agent: { dir: ".cursor", name: "cantrip-plan.md" },
       fitEffort: false,

@@ -53,9 +53,9 @@ When the work is done and verified, commit, push, open a pull request, and merge
 
 ## Grok Build (`acp-grok`, formerly Cursor)
 
-bb 0.51.0 removed the Cursor provider (`acp-cursor`) and replaced it with Grok Build (`acp-grok`). It runs the `grok` CLI (install from https://x.ai/cli: `curl -fsSL https://x.ai/cli/install.sh | bash`, or `irm https://x.ai/cli/install.ps1 | iex` on Windows; sign in with `grok login --device-auth`). The installer also points `agent` at grok; `cursor-agent` stays. Do not run `cursor-agent update --channel grok`. Old `acp-cursor` threads cannot be resumed.
+bb 0.51.0 removed the Cursor provider (`acp-cursor`) and replaced it with Grok Build (`acp-grok`), which runs the `grok` CLI. Use Cursor's unified build, signed in with the Cursor account: `cursor-agent login` (install the Cursor CLI from cursor.com if it is missing), then `cursor-agent update --channel grok` (points `agent`, `grok` and `cursor-agent` at `~/.grok/bin/agent-host`), then `grok login --device-auth`. `grok --version` must say `[unified]` and `grok models` must say "logged in with cursor.com". The x.ai stable build lists only Grok models; do not use the x.ai installer. Roll back with `cursor-agent update --channel cursor`. Old `acp-cursor` threads cannot be resumed.
 
-Grok Build lists only `grok-4.7` (reasoning low, medium, high, xhigh; no service tiers, no context option). The cantrip agent files stay in `~/.cursor/agents`; the `spawn` tool reads their instructions from there and pins the model itself.
+Grok Build then lists the Cursor catalog: Grok, Composer, Claude, GPT, Gemini and open models, each with its reasoning levels and a Fast option. Most models have a second, larger context window (1M; 500k for `grok-4.7`) that bb's catalog does not show. Grok Build takes it in the model id as `<model>[context=<size>]`, for example `claude-opus-5-5[context=1m]`. `scripts/grok-context-models.py`, run on the bb server host, adds one "<Name> (1M)" picker entry per such model to the server's `customModels`. Pick the long-context entry, the best available context, unless a smaller window is wanted. The larger window costs more Cursor credits. The cantrip agent files stay in `~/.cursor/agents`; the `spawn` tool reads their instructions from there and pins the model itself.
 
 Orchestrator: `~/.cursor/agents/cantrip-goal.md`. In BB it calls the `spawn` tool with `explore`, `contribute`, `plan`, and `review`.
 
@@ -63,11 +63,11 @@ Prompt generator: `~/.cursor/agents/cantrip-interview.md`, on `grok-4.7` at xhig
 
 BB `spawn` for a Grok orchestrator:
 
-- explore and contribute: `acp-grok`, `grok-4.7`, xhigh, with `cantrip-explore` and `cantrip-implement` instructions.
-- plan: Antigravity `gemini-4-neon` at fixed `medium` with `mode=plan`, then Grok `grok-4.7` at fixed `xhigh` (both with `cantrip-plan` instructions).
-- review: Antigravity `gemini-4-neon` at fixed `medium`, then the Copilot `reviewer` agent on GPT 6.1 Sol, then Grok `grok-4.7` at fixed `xhigh` (with `cantrip-review` instructions). A Grok orchestrator reviewing its own edit on a Grok model skips the Grok step.
+- explore and contribute: `acp-grok`, `grok-4.7[context=500k]`, xhigh, with `cantrip-explore` and `cantrip-implement` instructions.
+- plan: Antigravity `gemini-4-neon` at fixed `medium` with `mode=plan`, then Grok `grok-4.7[context=500k]` at fixed `xhigh` (both with `cantrip-plan` instructions).
+- review: Antigravity `gemini-4-neon` at fixed `medium`, then the Copilot `reviewer` agent on GPT 6.1 Sol, then Grok `grok-4.7[context=500k]` at fixed `xhigh` (with `cantrip-review` instructions). A Grok orchestrator reviewing its own edit on a Grok model skips the Grok step.
 
-The bracket pins in the agent files (`gemini-4-neon[effort=medium,fast=false]`, `grok-4.7[reasoning_effort=xhigh,fast=false]`, `claude-opus-5-5[...]`) are for the Cursor app's own subagents. Leave them as written, and do not pass them to `bb thread spawn --provider acp-grok`.
+The bracket pins in the agent files (`gemini-4-neon[effort=medium,fast=false]`, `grok-4.7[reasoning_effort=xhigh,fast=false]`, `claude-opus-5-5[...]`) are for the Cursor app's own subagents. Leave them as written, and do not pass their `reasoning_effort` or `fast` settings to `bb thread spawn --provider acp-grok` (use `--reasoning-level` and the service tier). Only `[context=<size>]` belongs in an `acp-grok` model id.
 
 ## GitHub Copilot (`acp-github-copilot-cli` and `acp-github-copilot-sopra`)
 

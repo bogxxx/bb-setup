@@ -250,7 +250,7 @@ describe("a plan whose model the provider refuses at start", () => {
     expect(env.kv.has(blockKey("acp-antigravity"))).toBe(false);
     expect(env.spawned[0]).toMatchObject({
       providerId: "acp-grok",
-      model: "grok-4.7",
+      model: "grok-4.7[context=500k]",
       reasoningLevel: "xhigh",
     });
     expect(env.kv.has("plan:thr_next1")).toBe(true);
