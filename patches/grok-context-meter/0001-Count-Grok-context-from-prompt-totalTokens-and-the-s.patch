@@ -1,0 +1,1094 @@
+From 8719c3b51cdd00119839d290695e45fe471dff52 Mon Sep 17 00:00:00 2001
+From: bogxxx <bogxxx@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 21:31:07 +0000
+Subject: [PATCH 1/2] Count Grok context from prompt totalTokens and the
+ selected window.
+
+The meter was storing billed input and a synthetic zero, so a [context=] selection and a later model change never reached the composer.
+---
+ .../src/bridge/bridge.test.ts                 | 111 +++++++++++++-
+ .../provider-bridge-acp/src/bridge/bridge.ts  | 136 +++++++++++++++---
+ .../src/bridge/fake-acp-agent.mjs             |  90 ++++++++++--
+ .../provider-bridge-acp/src/dialect.test.ts   | 132 ++++++++++++++++-
+ packages/provider-bridge-acp/src/dialect.ts   | 115 ++++++++++++---
+ .../bridge→runtime.current.ndjson             |   3 +-
+ .../bridge→runtime.current.ndjson             |   3 +-
+ .../resume/bridge→runtime.current.ndjson      |   5 +-
+ .../steer/bridge→runtime.current.ndjson       |   5 +-
+ .../bridge→runtime.current.ndjson             |   5 +-
+ .../subagent/bridge→runtime.current.ndjson    |   3 +-
+ .../turn-tools/bridge→runtime.current.ndjson  |   3 +-
+ .../bridge→runtime.current.ndjson             |   3 +-
+ .../web-search/bridge→runtime.current.ndjson  |   3 +-
+ 14 files changed, 539 insertions(+), 78 deletions(-)
+
+diff --git a/packages/provider-bridge-acp/src/bridge/bridge.test.ts b/packages/provider-bridge-acp/src/bridge/bridge.test.ts
+index 4dbf7d04d..bde7e90e5 100644
+--- a/packages/provider-bridge-acp/src/bridge/bridge.test.ts
++++ b/packages/provider-bridge-acp/src/bridge/bridge.test.ts
+@@ -5075,9 +5075,29 @@ describe("acp bridge", () => {
+       envVars: { FAKE_ACP_GROK_CONTEXT: "1" },
+     });
+ 
++    expect(contextWindowDeltasFor(bbThreadId)).toEqual([]);
++
++    sendTurnRequest("turn/start", providerThreadId, {
++      input: [{ type: "text", text: "hello", mentions: [] }],
++    });
++    await waitForTurnCompleted();
++
+     expect(contextWindowDeltasFor(bbThreadId)).toEqual([
+-      { used: 0, size: 500_000 },
++      { used: 26_291, size: 500_000 },
+     ]);
++  });
++
++  it("keeps a Grok [context=] selection when the agent reports the bare model id", async () => {
++    const { bbThreadId, providerThreadId } = await startThread({
++      dialectId: "grok",
++      model: "grok-4.7[context=500k]",
++      envVars: {
++        FAKE_ACP_GROK_CONTEXT: "1",
++        FAKE_ACP_INITIAL_MODEL: "grok-4.7",
++      },
++    });
++
++    expect(contextWindowDeltasFor(bbThreadId)).toEqual([]);
+ 
+     sendTurnRequest("turn/start", providerThreadId, {
+       input: [{ type: "text", text: "hello", mentions: [] }],
+@@ -5085,11 +5105,96 @@ describe("acp bridge", () => {
+     await waitForTurnCompleted();
+ 
+     expect(contextWindowDeltasFor(bbThreadId)).toEqual([
+-      { used: 0, size: 500_000 },
+-      { used: 17_504, size: 500_000 },
++      { used: 26_291, size: 500_000 },
+     ]);
+   });
+ 
++  it("updates the Grok context window as the selected model changes", async () => {
++    const launch: AgentLaunchArgs = {
++      dialectId: "grok",
++      envVars: {
++        FAKE_ACP_GROK_CONTEXT: "1",
++        FAKE_ACP_INITIAL_MODEL: "grok-4.7",
++      },
++    };
++    const { bbThreadId, providerThreadId } = await startThread({
++      ...launch,
++      model: "grok-4.7",
++    });
++    const turnOptions = (model: string) =>
++      executionOptions({
++        model,
++        providerOptions: launchProviderOptions(launch),
++      });
++
++    await completeTurnWith(providerThreadId, "hello", turnOptions("grok-4.7"));
++    expect(contextWindowDeltasFor(bbThreadId)).toEqual([
++      { used: 26_291, size: 256_000 },
++    ]);
++
++    await completeTurnWith(
++      providerThreadId,
++      "hello",
++      turnOptions("gemini-4-neon"),
++    );
++    expect(contextWindowDeltasFor(bbThreadId)).toEqual([
++      { used: 26_291, size: 256_000 },
++      { used: 26_291, size: 300_000 },
++    ]);
++
++    await completeTurnWith(
++      providerThreadId,
++      "hello",
++      turnOptions("claude-opus-5-5[context=1m]"),
++    );
++    expect(contextWindowDeltasFor(bbThreadId)).toEqual([
++      { used: 26_291, size: 256_000 },
++      { used: 26_291, size: 300_000 },
++      { used: 26_291, size: 1_000_000 },
++    ]);
++  });
++
++  it("does not emit used 0 when a failed Grok resume falls back to session/new", async () => {
++    const launch: AgentLaunchArgs = {
++      dialectId: "grok",
++      envVars: {
++        FAKE_ACP_LOAD_SESSION: "1",
++        FAKE_ACP_GROK_CONTEXT: "1",
++      },
++    };
++    const first = await startThread(launch);
++    await stopThread(first.providerThreadId);
++
++    const resumeId = sendRequest("thread/resume", {
++      threadId: first.bbThreadId,
++      cwd: workspaceDir,
++      instructionMode: "append",
++      options: executionOptions({
++        providerOptions: launchProviderOptions({
++          dialectId: "grok",
++          envVars: {
++            FAKE_ACP_FAIL_LOAD: "1",
++            FAKE_ACP_GROK_CONTEXT: "1",
++          },
++        }),
++      }),
++      providerThreadId: first.providerThreadId,
++    });
++    const response = await waitForResponse(resumeId);
++    const result = response.result;
++    if (
++      typeof result !== "object" ||
++      result === null ||
++      Array.isArray(result) ||
++      typeof result.providerThreadId !== "string"
++    ) {
++      throw new Error("thread/resume did not return a providerThreadId");
++    }
++    expect(result.providerThreadId).not.toBe(first.providerThreadId);
++    expect(threadEventsOfType("provider/warning")).not.toHaveLength(0);
++    expect(contextWindowDeltasFor(first.bbThreadId)).toEqual([]);
++  });
++
+   it("ignores Grok-shaped session _meta on other ACP dialects", async () => {
+     const { bbThreadId, providerThreadId } = await startThread({
+       envVars: { FAKE_ACP_GROK_CONTEXT: "1" },
+diff --git a/packages/provider-bridge-acp/src/bridge/bridge.ts b/packages/provider-bridge-acp/src/bridge/bridge.ts
+index aec0798d7..750074c85 100644
+--- a/packages/provider-bridge-acp/src/bridge/bridge.ts
++++ b/packages/provider-bridge-acp/src/bridge/bridge.ts
+@@ -83,6 +83,7 @@ import {
+   compactionOutcomeForEndTurn,
+   grokContextUsageFromPromptResult,
+   grokContextWindowSizeFromSessionModels,
++  parseGrokContextModelId,
+   resolveAcpDialect,
+   type AcpDialect,
+   type AcpModelCatalogSettle,
+@@ -404,29 +405,90 @@ function sendThreadDeltas(
+ function rememberGrokContextWindow(
+   session: AcpThreadSession,
+   models: unknown,
++  selectedModelId?: string,
+ ): void {
+   if (session.dialect.id !== "grok") {
+     return;
+   }
+-  const size = grokContextWindowSizeFromSessionModels(models);
++  const size = grokContextWindowSizeFromSessionModels(models, selectedModelId);
+   if (size !== undefined) {
+     session.grokContextWindowSize = size;
+   }
+ }
+ 
+-function emitGrokContextWindow(session: AcpThreadSession, used: number): void {
++function grokSelectionContextWindow(
++  session: AcpThreadSession,
++  reportedModelId: string,
++): number | undefined {
++  const selection = session.construction.modelSelection;
++  if (!selection || !("modelId" in selection)) {
++    return undefined;
++  }
++  const selected = parseGrokContextModelId(selection.modelId);
+   if (
+-    session.dialect.id !== "grok" ||
+-    session.grokContextWindowSize === undefined
++    selected.contextWindowTokens === undefined ||
++    selected.baseModelId !== reportedModelId
+   ) {
++    return undefined;
++  }
++  return selected.contextWindowTokens;
++}
++
++function grokSelectionKeepsReportedModel(
++  session: AcpThreadSession,
++  reportedModelId: string,
++): boolean {
++  const selection = session.construction.modelSelection;
++  if (!selection || !("modelId" in selection)) {
++    return false;
++  }
++  const selected = parseGrokContextModelId(selection.modelId);
++  return (
++    selected.contextWindowTokens !== undefined &&
++    selected.baseModelId ===
++      parseGrokContextModelId(reportedModelId).baseModelId
++  );
++}
++
++function resolveGrokContextWindowForTurn(
++  session: AcpThreadSession,
++  grokUsage: { size?: number; modelId?: string },
++): number | undefined {
++  if (grokUsage.size !== undefined) {
++    return grokUsage.size;
++  }
++  if (grokUsage.modelId !== undefined) {
++    const selectedWindow = grokSelectionContextWindow(
++      session,
++      grokUsage.modelId,
++    );
++    if (selectedWindow !== undefined) {
++      return selectedWindow;
++    }
++  }
++  return (
++    grokContextWindowSizeFromSessionModels(
++      session.nativeConfig.models,
++      grokUsage.modelId,
++    ) ?? session.grokContextWindowSize
++  );
++}
++
++function emitGrokContextWindow(
++  session: AcpThreadSession,
++  used: number,
++  size: number,
++): void {
++  if (session.dialect.id !== "grok") {
+     return;
+   }
++  session.grokContextWindowSize = size;
+   const cost = session.model.snapshot().usage?.cost ?? undefined;
+   sendThreadDeltas(session.bbThreadId, [
+     {
+       kind: "contextWindow",
+       used,
+-      size: session.grokContextWindowSize,
++      size,
+       estimated: false,
+       attach: "open",
+       ...(cost === undefined ? {} : { cost }),
+@@ -434,6 +496,17 @@ function emitGrokContextWindow(session: AcpThreadSession, used: number): void {
+   ]);
+ }
+ 
++function emitGrokPromptContext(
++  session: AcpThreadSession,
++  grokUsage: { used: number; size?: number; modelId?: string },
++): void {
++  const size = resolveGrokContextWindowForTurn(session, grokUsage);
++  if (size === undefined) {
++    return;
++  }
++  emitGrokContextWindow(session, grokUsage.used, size);
++}
++
+ function emitForSession(
+   session: AcpThreadSession,
+   method: string,
+@@ -1692,14 +1765,18 @@ async function selectAcpNativeModel(args: {
+   const { configOptions, models } = session.nativeConfig;
+   const modelOption = findAcpModelConfigOption(configOptions);
+   const availableSessionModels = models?.availableModels ?? [];
++  const agentModelId = parseGrokContextModelId(selection.modelId).baseModelId;
+   const sessionModelsIncludeSelection = availableSessionModels.some(
+-    (model) => model.modelId === selection.modelId,
++    (model) => model.modelId === agentModelId,
+   );
++  const optionValue = modelOption?.currentValue;
++  const optionAlreadySelected =
++    optionValue === selection.modelId || optionValue === agentModelId;
+   const shouldSetModel =
+-    (modelOption && modelOption.currentValue !== selection.modelId) ||
+-    (!modelOption &&
++    (modelOption !== undefined && !optionAlreadySelected) ||
++    (modelOption === undefined &&
+       sessionModelsIncludeSelection &&
+-      models?.currentModelId !== selection.modelId);
++      models?.currentModelId !== agentModelId);
+   if (shouldSetModel) {
+     let configState: AcpConfigStateResult | null = null;
+     let setModel = !modelOption;
+@@ -1710,7 +1787,7 @@ async function selectAcpNativeModel(args: {
+           params: {
+             sessionId: args.sessionId,
+             configId: modelOption.id,
+-            value: selection.modelId,
++            value: agentModelId,
+           },
+           resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
+           timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
+@@ -1725,7 +1802,7 @@ async function selectAcpNativeModel(args: {
+     if (setModel) {
+       configState = await session.connection.request({
+         method: "session/set_model",
+-        params: { sessionId: args.sessionId, modelId: selection.modelId },
++        params: { sessionId: args.sessionId, modelId: agentModelId },
+         resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
+         timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
+       });
+@@ -1737,13 +1814,13 @@ async function selectAcpNativeModel(args: {
+         withAcpConfigValue(
+           current.configOptions,
+           modelOption?.id,
+-          selection.modelId,
++          agentModelId,
+         ),
+       models:
+         configState?.models ??
+         (current.models && {
+           ...current.models,
+-          currentModelId: selection.modelId,
++          currentModelId: agentModelId,
+         }),
+     };
+   }
+@@ -1758,6 +1835,11 @@ async function selectAcpNativeModel(args: {
+     sessionId: args.sessionId,
+     modelSelection: selection,
+   });
++  rememberGrokContextWindow(
++    session,
++    session.nativeConfig.models,
++    selection.modelId,
++  );
+ }
+ 
+ function withAcpConfigValue(
+@@ -1794,8 +1876,12 @@ function acpNativeModelDrifted(
+   const currentModelId =
+     findAcpModelConfigOption(nativeConfig.configOptions)?.currentValue ??
+     nativeConfig.models?.currentModelId;
++  if (currentModelId === undefined) {
++    return false;
++  }
+   return (
+-    currentModelId !== undefined && currentModelId !== modelSelection.modelId
++    parseGrokContextModelId(currentModelId).baseModelId !==
++    parseGrokContextModelId(modelSelection.modelId).baseModelId
+   );
+ }
+ 
+@@ -2724,7 +2810,6 @@ async function startAgentSession(
+     let sessionId: string | undefined;
+     let loadedConfigOptions: readonly AcpConfigOption[] | undefined;
+     let loadedModels: AcpSessionModels | undefined;
+-    let createdFreshSession = false;
+     let forkHandoffProviderThreadId: string | undefined;
+     if (request.kind === "fork") {
+       const source = getSessionByProviderThreadId(
+@@ -2845,7 +2930,6 @@ async function startAgentSession(
+         session.pendingInstructions = undefined;
+       }
+       sessionId = newSession.sessionId;
+-      createdFreshSession = true;
+       rememberGrokContextWindow(session, newSession.models);
+       session.nativeConfig = {
+         configOptions: newSession.configOptions,
+@@ -2921,9 +3005,6 @@ async function startAgentSession(
+       sendThreadDeltas(bbThreadId, [{ kind: "session.reset" }]);
+     }
+     publishSessionSnapshot(session);
+-    if (createdFreshSession) {
+-      emitGrokContextWindow(session, 0);
+-    }
+     session.deferStartEmit = undefined;
+     for (const deferred of deferredEmits) {
+       if (
+@@ -3484,7 +3565,7 @@ function runTurn(
+             stopReason = result.stopReason;
+             const grokUsage = grokContextUsageFromPromptResult(result);
+             if (grokUsage !== undefined) {
+-              emitGrokContextWindow(session, grokUsage.used);
++              emitGrokPromptContext(session, grokUsage);
+             }
+             break;
+           } catch (error) {
+@@ -3796,7 +3877,7 @@ function startCompaction(
+     .then((result) => {
+       const grokUsage = grokContextUsageFromPromptResult(result);
+       if (grokUsage !== undefined) {
+-        emitGrokContextWindow(session, grokUsage.used);
++        emitGrokPromptContext(session, grokUsage);
+       }
+       finish(
+         result.stopReason === "end_turn"
+@@ -3969,6 +4050,19 @@ function handleSessionUpdateNotification(
+         ...session.nativeConfig,
+         configOptions: configState.data.configOptions,
+       };
++      const reportedModelId = findAcpModelConfigOption(
++        configState.data.configOptions,
++      )?.currentValue;
++      if (
++        reportedModelId !== undefined &&
++        !grokSelectionKeepsReportedModel(session, reportedModelId)
++      ) {
++        rememberGrokContextWindow(
++          session,
++          session.nativeConfig.models,
++          reportedModelId,
++        );
++      }
+     }
+   }
+   const metaCompaction = readAcpMetaCompaction(parsed.data.update);
+diff --git a/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs b/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs
+index 093af19c8..30e53a43e 100755
+--- a/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs
++++ b/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs
+@@ -90,8 +90,9 @@
+  * - FAKE_ACP_LOST_SESSION_FILE
+  *                            → marker that limits the lost session to the
+  *                              first launch
+- * - FAKE_ACP_GROK_CONTEXT=1  → advertise Grok model _meta.totalContextTokens
+- *                              and prompt-result _meta.usage
++ * - FAKE_ACP_GROK_CONTEXT=1  → advertise distinct model context windows
++ *                              and a prompt-result _meta.totalTokens occupied
++ *                              count (not usage.inputTokens)
+  * - FAKE_ACP_COMPACT_STOP_REASON
+  *                            → stop reason returned for /compact
+  * - FAKE_ACP_COMPACT_UPDATE_STATUS
+@@ -544,6 +545,53 @@ function configOptions() {
+   ].filter(Boolean);
+ }
+ 
++function grokContextCatalog() {
++  return [
++    {
++      value: "fake/default",
++      name: "Fake Default",
++      totalContextTokens: 500_000,
++      contextWindows: [256_000, 500_000],
++    },
++    {
++      value: "fake/strong",
++      name: "Fake Strong",
++      totalContextTokens: 256_000,
++      contextWindows: [256_000],
++    },
++    {
++      value: "grok-4.7",
++      name: "Grok 4.7",
++      totalContextTokens: 256_000,
++      contextWindows: [256_000, 500_000],
++    },
++    {
++      value: "gemini-4-neon",
++      name: "Gemini 4 Neon",
++      totalContextTokens: 300_000,
++      contextWindows: [300_000, 1_000_000],
++    },
++    {
++      value: "claude-opus-5-5",
++      name: "Claude Opus 5.5",
++      totalContextTokens: 300_000,
++      contextWindows: [300_000, 1_000_000],
++    },
++  ];
++}
++
++function grokContextBaseModelId(modelId) {
++  const match = /\[context=(\d+)([km])\]$/iu.exec(modelId);
++  if (match === null) {
++    return modelId;
++  }
++  const digits = Number(match[1]);
++  if (!Number.isSafeInteger(digits) || digits <= 0) {
++    return modelId;
++  }
++  return modelId.slice(0, match.index);
++}
++
+ function configState() {
+   const state = {};
+   const options = configOptions();
+@@ -559,13 +607,24 @@ function configState() {
+         _meta: grokModelMeta(model.value),
+       })),
+     };
+-  } else if (modelsField || grokContext) {
++  } else if (grokContext) {
++    state.models = {
++      currentModelId: selectedModel,
++      availableModels: grokContextCatalog().map((model) => ({
++        modelId: model.value,
++        name: model.name,
++        _meta: {
++          totalContextTokens: model.totalContextTokens,
++          contextWindows: model.contextWindows,
++        },
++      })),
++    };
++  } else if (modelsField) {
+     state.models = {
+       currentModelId: selectedModel,
+       availableModels: fakeModels.map((model) => ({
+         modelId: model.value,
+         name: model.name,
+-        ...(grokContext ? { _meta: { totalContextTokens: 500_000 } } : {}),
+       })),
+     };
+   }
+@@ -1169,7 +1228,14 @@ async function handlePrompt(message) {
+       result: {
+         stopReason,
+         ...(grokContext
+-          ? { _meta: { usage: { inputTokens: 17_504, totalTokens: 17_531 } } }
++          ? {
++              _meta: {
++                totalTokens: 26_291,
++                modelId: selectedModel,
++                inputTokens: 129_701,
++                usage: { inputTokens: 129_701, totalTokens: 130_169 },
++              },
++            }
+           : {}),
+       },
+     });
+@@ -1423,10 +1489,18 @@ async function handleMessage(message) {
+       });
+       return;
+     case "session/set_model": {
+-      const modelId = message.params?.modelId;
+-      const availableModels = grokModels ? grokModelOptions() : fakeModels;
++      const requestedModelId = message.params?.modelId;
++      const modelId =
++        grokContext && typeof requestedModelId === "string"
++          ? grokContextBaseModelId(requestedModelId)
++          : requestedModelId;
++      const availableModels = grokModels
++        ? grokModelOptions()
++        : grokContext
++          ? grokContextCatalog()
++          : fakeModels;
+       if (
+-        (!grokModels && !modelConfig && !modelsField) ||
++        (!grokModels && !modelConfig && !modelsField && !grokContext) ||
+         typeof modelId !== "string" ||
+         !availableModels.some((model) => model.value === modelId)
+       ) {
+diff --git a/packages/provider-bridge-acp/src/dialect.test.ts b/packages/provider-bridge-acp/src/dialect.test.ts
+index 62a12655c..ab6a43898 100644
+--- a/packages/provider-bridge-acp/src/dialect.test.ts
++++ b/packages/provider-bridge-acp/src/dialect.test.ts
+@@ -7,6 +7,7 @@ import {
+   OPENCODE_ACP_DIALECT,
+   grokContextUsageFromPromptResult,
+   grokContextWindowSizeFromSessionModels,
++  parseGrokContextModelId,
+   registerAcpDialect,
+   resolveAcpDialect,
+ } from "./dialect.js";
+@@ -411,25 +412,142 @@ describe("grok session context _meta", () => {
+     ).toBeUndefined();
+   });
+ 
+-  it("prefers prompt usage inputTokens for the occupied window", () => {
++  it("uses prompt _meta.totalTokens as the occupied count", () => {
+     expect(
+       grokContextUsageFromPromptResult({
+         stopReason: "end_turn",
+         _meta: {
+-          totalTokens: 17_538,
+-          inputTokens: 17_504,
+-          usage: { inputTokens: 17_504, totalTokens: 17_531 },
++          totalTokens: 26_291,
++          inputTokens: 129_701,
++          modelId: "grok-4.7",
++          usage: { inputTokens: 129_701, totalTokens: 130_169 },
+         },
+       }),
+-    ).toEqual({ used: 17_504 });
++    ).toEqual({ used: 26_291, modelId: "grok-4.7" });
+     expect(
+       grokContextUsageFromPromptResult({
+         stopReason: "end_turn",
+-        _meta: { totalTokens: 12 },
++        _meta: {
++          inputTokens: 129_701,
++          usage: { inputTokens: 129_701, totalTokens: 130_169 },
++        },
++      }),
++    ).toBeUndefined();
++    expect(
++      grokContextUsageFromPromptResult({
++        stopReason: "end_turn",
++        _meta: {
++          totalTokens: 26_291,
++          modelId: "grok-4.7",
++          maxTokens: 500_000,
++          inputTokens: 129_701,
++          usage: { inputTokens: 129_701, totalTokens: 130_169 },
++        },
+       }),
+-    ).toEqual({ used: 12 });
++    ).toEqual({ used: 26_291, modelId: "grok-4.7", size: 500_000 });
++    expect(
++      grokContextUsageFromPromptResult({
++        stopReason: "end_turn",
++        _meta: {
++          totalTokens: 26_291,
++          modelId: "grok-4.7[context=500k]",
++        },
++      }),
++    ).toEqual({
++      used: 26_291,
++      modelId: "grok-4.7[context=500k]",
++      size: 500_000,
++    });
+     expect(
+       grokContextUsageFromPromptResult({ stopReason: "end_turn" }),
+     ).toBeUndefined();
+   });
++
++  it("resolves a context window from the model id or the catalog and does not invent one", () => {
++    const models = {
++      currentModelId: "grok-4.7",
++      availableModels: [
++        {
++          modelId: "grok-4.7",
++          _meta: {
++            totalContextTokens: 256_000,
++            contextWindows: [256_000, 500_000],
++          },
++        },
++        {
++          modelId: "gemini-4-neon",
++          _meta: {
++            totalContextTokens: 300_000,
++            contextWindows: [300_000, 1_000_000],
++          },
++        },
++        {
++          modelId: "claude-opus-5-5",
++          _meta: {
++            totalContextTokens: 300_000,
++            contextWindows: [300_000, 1_000_000],
++          },
++        },
++        {
++          modelId: "windows-only",
++          _meta: { contextWindows: [111_000, 222_000] },
++        },
++      ],
++    };
++    expect(
++      grokContextWindowSizeFromSessionModels(models, "grok-4.7[context=500k]"),
++    ).toBe(500_000);
++    expect(
++      grokContextWindowSizeFromSessionModels(
++        models,
++        "claude-opus-5-5[context=1m]",
++      ),
++    ).toBe(1_000_000);
++    expect(
++      grokContextWindowSizeFromSessionModels(
++        { availableModels: [] },
++        "grok-4.7[context=500k]",
++      ),
++    ).toBe(500_000);
++    expect(
++      grokContextWindowSizeFromSessionModels(
++        {
++          availableModels: [
++            {
++              modelId: "grok-4.7",
++              _meta: { totalContextTokens: 256_000, contextWindows: [256_000] },
++            },
++          ],
++        },
++        "grok-4.7[context=500k]",
++      ),
++    ).toBe(500_000);
++    expect(grokContextWindowSizeFromSessionModels(models, "grok-4.7")).toBe(
++      256_000,
++    );
++    expect(
++      grokContextWindowSizeFromSessionModels(models, "gemini-4-neon"),
++    ).toBe(300_000);
++    expect(
++      grokContextWindowSizeFromSessionModels(models, "windows-only"),
++    ).toBe(111_000);
++    expect(
++      grokContextWindowSizeFromSessionModels(models, "missing-model"),
++    ).toBeUndefined();
++    expect(
++      grokContextWindowSizeFromSessionModels(models, "grok-4.6"),
++    ).toBeUndefined();
++    expect(parseGrokContextModelId("grok-4.7").contextWindowTokens).toBe(
++      undefined,
++    );
++    expect(
++      parseGrokContextModelId("grok-4.7[context=0k]").contextWindowTokens,
++    ).toBeUndefined();
++    expect(
++      parseGrokContextModelId("grok-4.7[context=500]").contextWindowTokens,
++    ).toBeUndefined();
++    expect(
++      parseGrokContextModelId("claude-opus-5-5[context=1M]").contextWindowTokens,
++    ).toBe(1_000_000);
++  });
+ });
+diff --git a/packages/provider-bridge-acp/src/dialect.ts b/packages/provider-bridge-acp/src/dialect.ts
+index e2b10ace3..b53e84d71 100644
+--- a/packages/provider-bridge-acp/src/dialect.ts
++++ b/packages/provider-bridge-acp/src/dialect.ts
+@@ -202,9 +202,39 @@ function grokClassifyToolCall(
+   };
+ }
+ 
++const grokContextSuffixPattern = /\[context=(\d+)([km])\]$/iu;
++
++export function parseGrokContextModelId(modelId: string): {
++  baseModelId: string;
++  contextWindowTokens?: number;
++} {
++  const match = grokContextSuffixPattern.exec(modelId);
++  if (match === null) {
++    return { baseModelId: modelId };
++  }
++  const digits = Number(match[1]);
++  const unit = match[2]?.toLowerCase();
++  const multiplier = unit === "k" ? 1_000 : unit === "m" ? 1_000_000 : 0;
++  const contextWindowTokens = digits * multiplier;
++  if (
++    !Number.isSafeInteger(digits) ||
++    digits <= 0 ||
++    multiplier === 0 ||
++    !Number.isSafeInteger(contextWindowTokens) ||
++    contextWindowTokens <= 0
++  ) {
++    return { baseModelId: modelId };
++  }
++  return {
++    baseModelId: modelId.slice(0, match.index),
++    contextWindowTokens,
++  };
++}
++
+ const grokModelMetaSchema = z
+   .object({
+-    totalContextTokens: z.number().int().positive(),
++    totalContextTokens: z.number().int().positive().optional(),
++    contextWindows: z.array(z.number().int().positive()).optional(),
+   })
+   .passthrough();
+ 
+@@ -212,6 +242,8 @@ const grokPromptMetaSchema = z
+   .object({
+     inputTokens: z.number().int().nonnegative().optional(),
+     totalTokens: z.number().int().nonnegative().optional(),
++    modelId: z.string().min(1).optional(),
++    maxTokens: z.number().int().positive().optional(),
+     usage: z
+       .object({
+         inputTokens: z.number().int().nonnegative().optional(),
+@@ -242,8 +274,26 @@ const grokSessionModelsSchema = z
+   })
+   .passthrough();
+ 
++function grokAdvertisedContextWindow(
++  meta:
++    | {
++        totalContextTokens?: number;
++        contextWindows?: number[];
++      }
++    | undefined,
++): number | undefined {
++  if (meta === undefined) {
++    return undefined;
++  }
++  if (meta.totalContextTokens !== undefined) {
++    return meta.totalContextTokens;
++  }
++  return meta.contextWindows?.[0];
++}
++
+ export function grokContextWindowSizeFromSessionModels(
+   models: unknown,
++  selectedModelId?: string,
+ ): number | undefined {
+   const parsed = grokSessionModelsSchema.safeParse(models);
+   if (!parsed.success) {
+@@ -251,34 +301,63 @@ export function grokContextWindowSizeFromSessionModels(
+   }
+   const available = parsed.data.availableModels ?? [];
+   const currentId = parsed.data.currentModelId;
+-  const ordered = [
+-    ...(currentId === undefined
+-      ? []
+-      : available.filter((model) => model.modelId === currentId)),
+-    ...available,
+-  ];
+-  for (const model of ordered) {
+-    if (model._meta !== undefined) {
++  const effectiveId = selectedModelId ?? currentId;
++  if (effectiveId !== undefined) {
++    const parsedId = parseGrokContextModelId(effectiveId);
++    if (parsedId.contextWindowTokens !== undefined) {
++      const listed = available.find(
++        (model) => model.modelId === parsedId.baseModelId,
++      );
++      const match = listed?._meta?.contextWindows?.find(
++        (size) => size === parsedId.contextWindowTokens,
++      );
++      return match ?? parsedId.contextWindowTokens;
++    }
++    const advertised = grokAdvertisedContextWindow(
++      available.find((model) => model.modelId === parsedId.baseModelId)?._meta,
++    );
++    if (advertised !== undefined) {
++      return advertised;
++    }
++  }
++  if (selectedModelId !== undefined) {
++    return undefined;
++  }
++  for (const model of available) {
++    if (model._meta?.totalContextTokens !== undefined) {
+       return model._meta.totalContextTokens;
+     }
+   }
+   return undefined;
+ }
+ 
+-export function grokContextUsageFromPromptResult(
+-  result: unknown,
+-): { used: number } | undefined {
++export function grokContextUsageFromPromptResult(result: unknown):
++  | {
++      used: number;
++      size?: number;
++      modelId?: string;
++    }
++  | undefined {
+   const parsed = grokPromptResultSchema.safeParse(result);
+   if (!parsed.success) {
+     return undefined;
+   }
+   const meta = parsed.data._meta;
+-  const used =
+-    meta?.usage?.inputTokens ??
+-    meta?.inputTokens ??
+-    meta?.usage?.totalTokens ??
+-    meta?.totalTokens;
+-  return used === undefined ? undefined : { used };
++  const used = meta?.totalTokens;
++  if (used === undefined) {
++    return undefined;
++  }
++  const modelId = meta?.modelId;
++  const size =
++    meta?.maxTokens ??
++    (modelId === undefined
++      ? undefined
++      : parseGrokContextModelId(modelId).contextWindowTokens);
++  return {
++    used,
++    ...(size === undefined ? {} : { size }),
++    ...(modelId === undefined ? {} : { modelId }),
++  };
+ }
+ 
+ const grokReasoningEffortSchema = z
+diff --git a/packages/provider-bridge-protocol/recordings/acp-grok/approval-allow/bridge→runtime.current.ndjson b/packages/provider-bridge-protocol/recordings/acp-grok/approval-allow/bridge→runtime.current.ndjson
+index c4af8363a..8f8ba68d7 100644
+--- a/packages/provider-bridge-protocol/recordings/acp-grok/approval-allow/bridge→runtime.current.ndjson
++++ b/packages/provider-bridge-protocol/recordings/acp-grok/approval-allow/bridge→runtime.current.ndjson
+@@ -1,7 +1,6 @@
+ {"ts":1796067399317,"run":1796067398986,"seq":5.0131578947368425,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/identity\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"providerThreadId\":\"ca6f1306-656a-4acb-b35e-7677cf582c59\",\"sessionRestorable\":true}}"}
+ {"ts":1796067399318,"run":1796067398986,"seq":5.026315789473684,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"deltas\":[{\"kind\":\"session.reset\"}]}}"}
+ {"ts":1796067399319,"run":1796067398986,"seq":5.0394736842105265,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"deltas\":[{\"kind\":\"extension.state\",\"extensionKind\":\"bb/session-options\",\"payload\":{\"options\":[{\"id\":\"_bb/legacy-mode\",\"label\":\"Mode\",\"category\":\"mode\",\"type\":\"select\",\"value\":\"default\",\"values\":[{\"id\":\"default\",\"label\":\"Agent\"},{\"id\":\"plan\",\"label\":\"Plan\"},{\"id\":\"ask\",\"label\":\"Ask\"}]}]}}]}}"}
+-{"ts":1796067399320,"run":1796067398986,"seq":5.052631578947368,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":0,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067399321,"run":1796067398986,"seq":5.065789473684211,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"providerThreadId\":\"ca6f1306-656a-4acb-b35e-7677cf582c59\",\"sessionRestorable\":true}}"}
+ {"ts":1796067406415,"run":1796067398986,"seq":30.013157894736842,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.open\"}]}}"}
+ {"ts":1796067406416,"run":1796067398986,"seq":30.026315789473685,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"deltas\":[{\"kind\":\"input.accepted\",\"clientRequestId\":\"creq_cgst56qtpr\"}]}}"}
+@@ -70,5 +69,5 @@
+ {"ts":1796067406479,"run":1796067398986,"seq":30.855263157894736,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\"The\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"The\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796067406480,"run":1796067398986,"seq":30.86842105263158,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\" command succeeded with exit 0.\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\" command succeeded with exit 0.\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796067406481,"run":1796067398986,"seq":30.88157894736842,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\"done\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"done\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+-{"ts":1796067406482,"run":1796067398986,"seq":30.894736842105264,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":51714,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
++{"ts":1796067406482,"run":1796067398986,"seq":30.894736842105264,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":26123,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067406483,"run":1796067398986,"seq":30.907894736842106,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_dczqvhiqz4\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.boundary\",\"status\":\"completed\",\"claimIfIdle\":true}]}}"}
+diff --git a/packages/provider-bridge-protocol/recordings/acp-grok/approval-deny/bridge→runtime.current.ndjson b/packages/provider-bridge-protocol/recordings/acp-grok/approval-deny/bridge→runtime.current.ndjson
+index cb620185b..76322aa7d 100644
+--- a/packages/provider-bridge-protocol/recordings/acp-grok/approval-deny/bridge→runtime.current.ndjson
++++ b/packages/provider-bridge-protocol/recordings/acp-grok/approval-deny/bridge→runtime.current.ndjson
+@@ -1,7 +1,6 @@
+ {"ts":1796067453801,"run":1796067452136,"seq":5.023255813953488,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/identity\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"providerThreadId\":\"c40e208d-ece1-4442-bbb2-8174ac46cb08\",\"sessionRestorable\":true}}"}
+ {"ts":1796067453802,"run":1796067452136,"seq":5.046511627906977,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"deltas\":[{\"kind\":\"session.reset\"}]}}"}
+ {"ts":1796067453803,"run":1796067452136,"seq":5.069767441860465,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"deltas\":[{\"kind\":\"extension.state\",\"extensionKind\":\"bb/session-options\",\"payload\":{\"options\":[{\"id\":\"_bb/legacy-mode\",\"label\":\"Mode\",\"category\":\"mode\",\"type\":\"select\",\"value\":\"default\",\"values\":[{\"id\":\"default\",\"label\":\"Agent\"},{\"id\":\"plan\",\"label\":\"Plan\"},{\"id\":\"ask\",\"label\":\"Ask\"}]}]}}]}}"}
+-{"ts":1796067453804,"run":1796067452136,"seq":5.093023255813954,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":0,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067453805,"run":1796067452136,"seq":5.116279069767442,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"providerThreadId\":\"c40e208d-ece1-4442-bbb2-8174ac46cb08\",\"sessionRestorable\":true}}"}
+ {"ts":1796067458946,"run":1796067452136,"seq":30.023255813953487,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.open\"}]}}"}
+ {"ts":1796067458947,"run":1796067452136,"seq":30.046511627906977,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"deltas\":[{\"kind\":\"input.accepted\",\"clientRequestId\":\"creq_bhtahvimp6\"}]}}"}
+@@ -37,5 +36,5 @@
+ {"ts":1796067458977,"run":1796067452136,"seq":30.74418604651163,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"deltas\":[{\"kind\":\"unhandled\",\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"update\":{\"toolCallId\":\"call-a746a0cf-e374-434b-9a2e-ad76f589050f-0\\nfc_60ecad0c-f005-9149-96f1-40bcb74d34b5_0\",\"title\":\"Execute `rm -rf /tmp/grok2/deny-me`\",\"kind\":\"execute\",\"content\":[{\"type\":\"content\",\"content\":{\"type\":\"text\",\"text\":\"Delete directory outside workspace\"}}],\"locations\":[],\"rawInput\":{\"variant\":\"Bash\",\"command\":\"rm -rf /tmp/grok2/deny-me\",\"description\":\"Delete directory outside workspace\",\"is_background\":false},\"sessionUpdate\":\"tool_call_update\",\"_meta\":{\"x.ai/tool\":{\"version\":1,\"name\":\"run_terminal_command\",\"kind\":\"execute\",\"namespace\":\"grok_build\",\"label\":\"Run Command\",\"read_only\":false,\"input\":{\"command\":\"rm -rf /tmp/grok2/deny-me\",\"description\":\"Delete directory outside workspace\"}}}}}},\"rawType\":\"acp/update:tool_call_update\",\"vouchedTurn\":false,\"onlyIfNoTurn\":true}]}}"}
+ {"ts":1796067458978,"run":1796067452136,"seq":30.767441860465116,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"interaction/request\",\"params\":{\"providerThreadId\":\"c40e208d-ece1-4442-bbb2-8174ac46cb08\",\"threadId\":\"thr_mj3wvairyc\",\"turnId\":null,\"payload\":{\"kind\":\"approval\",\"subject\":{\"kind\":\"command\",\"itemId\":\"call-a746a0cf-e374-434b-9a2e-ad76f589050f-0\\nfc_60ecad0c-f005-9149-96f1-40bcb74d34b5_0\",\"command\":\"rm -rf /tmp/grok2/deny-me\",\"cwd\":null,\"actions\":[{\"type\":\"unknown\",\"command\":\"rm -rf /tmp/grok2/deny-me\"}],\"sessionGrant\":null},\"reason\":null,\"availableDecisions\":[\"allow_once\",\"allow_for_session\",\"deny\"]}}}"}
+ {"ts":1796067458979,"run":1796067452136,"seq":30.790697674418606,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"deltas\":[{\"kind\":\"item.close\",\"key\":{\"providerItemId\":\"call-a746a0cf-e374-434b-9a2e-ad76f589050f-0\\nfc_60ecad0c-f005-9149-96f1-40bcb74d34b5_0\"},\"status\":\"failed\",\"aggregatedOutput\":\"User rejected the execution for tool `run_terminal_command`\",\"resultText\":\"User rejected the execution for tool `run_terminal_command`\",\"exitCode\":1,\"item\":{\"type\":\"command\",\"command\":\"rm -rf /tmp/grok2/deny-me\",\"cwd\":\"/home/user/.bb-dev/worktrees-bb-grok-build-unified-7ea97bb3eb93/plugins/environment-git-worktree/host-data/worktrees/thr_mj3wvairyc-1/rec-ws\"},\"presentation\":{\"label\":{\"pending\":\"Running command\",\"completed\":\"Ran command\"},\"icon\":{\"glyph\":\"Terminal\"},\"title\":\"rm -rf /tmp/grok2/deny-me\"},\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"update\":{\"toolCallId\":\"call-a746a0cf-e374-434b-9a2e-ad76f589050f-0\\nfc_60ecad0c-f005-9149-96f1-40bcb74d34b5_0\",\"title\":\"Execute `rm -rf /tmp/grok2/deny-me`\",\"kind\":\"execute\",\"status\":\"failed\",\"content\":[{\"type\":\"content\",\"content\":{\"type\":\"text\",\"text\":\"User rejected the execution for tool `run_terminal_command`\"}}],\"rawInput\":{\"command\":\"rm -rf /tmp/grok2/deny-me\",\"description\":\"Delete directory outside workspace\"},\"sessionUpdate\":\"tool_call_update\",\"_meta\":{\"toolNotRun\":\"rejected\",\"x.ai/tool\":{\"version\":1,\"name\":\"run_terminal_command\",\"kind\":\"execute\",\"namespace\":\"grok_build\",\"label\":\"Run Command\",\"read_only\":false}}}}},\"rawType\":\"acp/update:tool_call_update\"}}]}}"}
+-{"ts":1796067458980,"run":1796067452136,"seq":30.813953488372093,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":25624,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
++{"ts":1796067458980,"run":1796067452136,"seq":30.813953488372093,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":25731,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067458981,"run":1796067452136,"seq":30.837209302325583,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_mj3wvairyc\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.boundary\",\"status\":\"interrupted\",\"claimIfIdle\":true}]}}"}
+diff --git a/packages/provider-bridge-protocol/recordings/acp-grok/resume/bridge→runtime.current.ndjson b/packages/provider-bridge-protocol/recordings/acp-grok/resume/bridge→runtime.current.ndjson
+index e0dc2063a..4ca47096c 100644
+--- a/packages/provider-bridge-protocol/recordings/acp-grok/resume/bridge→runtime.current.ndjson
++++ b/packages/provider-bridge-protocol/recordings/acp-grok/resume/bridge→runtime.current.ndjson
+@@ -1,7 +1,6 @@
+ {"ts":1796067669663,"run":1796067669219,"seq":5.0285714285714285,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/identity\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"providerThreadId\":\"f8b534e5-03d2-4c61-a491-ab689f287cda\",\"sessionRestorable\":true}}"}
+ {"ts":1796067669664,"run":1796067669219,"seq":5.057142857142857,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"session.reset\"}]}}"}
+ {"ts":1796067669665,"run":1796067669219,"seq":5.085714285714285,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"extension.state\",\"extensionKind\":\"bb/session-options\",\"payload\":{\"options\":[{\"id\":\"_bb/legacy-mode\",\"label\":\"Mode\",\"category\":\"mode\",\"type\":\"select\",\"value\":\"default\",\"values\":[{\"id\":\"default\",\"label\":\"Agent\"},{\"id\":\"plan\",\"label\":\"Plan\"},{\"id\":\"ask\",\"label\":\"Ask\"}]}]}}]}}"}
+-{"ts":1796067669666,"run":1796067669219,"seq":5.114285714285714,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":0,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067669667,"run":1796067669219,"seq":5.142857142857143,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"providerThreadId\":\"f8b534e5-03d2-4c61-a491-ab689f287cda\",\"sessionRestorable\":true}}"}
+ {"ts":1796067678138,"run":1796067669219,"seq":27.02857142857143,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.open\"}]}}"}
+ {"ts":1796067678139,"run":1796067669219,"seq":27.057142857142857,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"input.accepted\",\"clientRequestId\":\"creq_7tvnp6c7t9\"}]}}"}
+@@ -12,7 +11,7 @@
+ {"ts":1796067678144,"run":1796067669219,"seq":27.2,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\" wants me\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\" wants me\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796067678145,"run":1796067669219,"seq":27.228571428571428,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\" to reply with the single word \\\"ready\\\".\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\" to reply with the single word \\\"ready\\\".\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796067678146,"run":1796067669219,"seq":27.257142857142856,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\"ready\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"ready\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+-{"ts":1796067678147,"run":1796067669219,"seq":27.285714285714285,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":25584,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
++{"ts":1796067678147,"run":1796067669219,"seq":27.285714285714285,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":25615,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067678148,"run":1796067669219,"seq":27.314285714285713,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.boundary\",\"status\":\"completed\",\"claimIfIdle\":true}]}}"}
+ {"ts":1796067687026,"run":1796067669219,"seq":59.02857142857143,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"ok\":true}}"}
+ {"ts":1796067695479,"run":1796067695217,"seq":5.0285714285714285,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/identity\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"providerThreadId\":\"f8b534e5-03d2-4c61-a491-ab689f287cda\",\"sessionRestorable\":true}}"}
+@@ -28,6 +27,6 @@
+ {"ts":1796067699587,"run":1796067695217,"seq":26.2,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\" wants\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\" wants\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796067699588,"run":1796067695217,"seq":26.228571428571428,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\" me to reply with the word I used in my previous message, which was \\\"ready\\\".\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\" me to reply with the word I used in my previous message, which was \\\"ready\\\".\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796067699589,"run":1796067695217,"seq":26.257142857142856,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\"ready\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"ready\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+-{"ts":1796067699590,"run":1796067695217,"seq":26.285714285714285,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":25676,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
++{"ts":1796067699590,"run":1796067695217,"seq":26.285714285714285,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":25704,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067699591,"run":1796067695217,"seq":26.314285714285713,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.boundary\",\"status\":\"completed\",\"claimIfIdle\":true}]}}"}
+ {"ts":1796067699592,"run":1796067695217,"seq":26.34285714285714,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_n7zhjq7eyx\",\"deltas\":[{\"kind\":\"thread.name\",\"name\":\"Recall previous reply word ready only\",\"source\":\"agent\"}]}}"}
+diff --git a/packages/provider-bridge-protocol/recordings/acp-grok/steer/bridge→runtime.current.ndjson b/packages/provider-bridge-protocol/recordings/acp-grok/steer/bridge→runtime.current.ndjson
+index dd3ca1a44..aba728ce1 100644
+--- a/packages/provider-bridge-protocol/recordings/acp-grok/steer/bridge→runtime.current.ndjson
++++ b/packages/provider-bridge-protocol/recordings/acp-grok/steer/bridge→runtime.current.ndjson
+@@ -1,7 +1,6 @@
+ {"ts":1796067503865,"run":1796067503375,"seq":5.004484304932736,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/identity\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"providerThreadId\":\"9455bdd0-745b-481a-9076-c0ca38c69694\",\"sessionRestorable\":true}}"}
+ {"ts":1796067503866,"run":1796067503375,"seq":5.00896860986547,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"session.reset\"}]}}"}
+ {"ts":1796067503867,"run":1796067503375,"seq":5.013452914798206,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"extension.state\",\"extensionKind\":\"bb/session-options\",\"payload\":{\"options\":[{\"id\":\"_bb/legacy-mode\",\"label\":\"Mode\",\"category\":\"mode\",\"type\":\"select\",\"value\":\"default\",\"values\":[{\"id\":\"default\",\"label\":\"Agent\"},{\"id\":\"plan\",\"label\":\"Plan\"},{\"id\":\"ask\",\"label\":\"Ask\"}]}]}}]}}"}
+-{"ts":1796067503868,"run":1796067503375,"seq":5.017937219730942,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":0,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067503869,"run":1796067503375,"seq":5.022421524663677,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"providerThreadId\":\"9455bdd0-745b-481a-9076-c0ca38c69694\",\"sessionRestorable\":true}}"}
+ {"ts":1796067509050,"run":1796067503375,"seq":27.004484304932735,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.open\"}]}}"}
+ {"ts":1796067509051,"run":1796067503375,"seq":27.00896860986547,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"input.accepted\",\"clientRequestId\":\"creq_2g2i2f8j75\"}]}}"}
+@@ -166,7 +165,7 @@
+ {"ts":1796067509210,"run":1796067503375,"seq":27.721973094170405,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\" display every intermediate\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\" display every intermediate\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796067509211,"run":1796067503375,"seq":27.72645739910314,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\" step.\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\" step.\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796067543708,"run":1796067503375,"seq":360.00448430493276,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"threadId\":\"thr_j25e9p3gsi\"}}"}
+-{"ts":1796067543709,"run":1796067503375,"seq":360.00896860986546,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":25614,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
++{"ts":1796067543709,"run":1796067503375,"seq":360.00896860986546,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":26817,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067543710,"run":1796067503375,"seq":360.0134529147982,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"}]}}"}
+ {"ts":1796067543711,"run":1796067503375,"seq":360.0179372197309,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"input.accepted\",\"clientRequestId\":\"creq_5j2drgby4n\"}]}}"}
+ {"ts":1796067543712,"run":1796067503375,"seq":360.0224215246637,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\"The\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"The\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+@@ -216,6 +215,6 @@
+ {"ts":1796067543756,"run":1796067503375,"seq":360.21973094170403,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\"gs\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"gs\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+ {"ts":1796067543757,"run":1796067503375,"seq":360.2242152466368,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\"i\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"i\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+ {"ts":1796067543758,"run":1796067503375,"seq":360.2286995515695,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\"`.\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"`.\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+-{"ts":1796067543759,"run":1796067503375,"seq":360.23318385650225,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":62052,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
++{"ts":1796067543759,"run":1796067503375,"seq":360.23318385650225,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":31172,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067543760,"run":1796067503375,"seq":360.23766816143495,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.boundary\",\"status\":\"completed\",\"claimIfIdle\":true}]}}"}
+ {"ts":1796067543761,"run":1796067503375,"seq":360.2421524663677,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_j25e9p3gsi\",\"deltas\":[{\"kind\":\"thread.name\",\"name\":\"Stop Counting and Report Current Git Branch\",\"source\":\"agent\"}]}}"}
+diff --git a/packages/provider-bridge-protocol/recordings/acp-grok/stop-interrupt/bridge→runtime.current.ndjson b/packages/provider-bridge-protocol/recordings/acp-grok/stop-interrupt/bridge→runtime.current.ndjson
+index ef41a1a62..2f1575ebd 100644
+--- a/packages/provider-bridge-protocol/recordings/acp-grok/stop-interrupt/bridge→runtime.current.ndjson
++++ b/packages/provider-bridge-protocol/recordings/acp-grok/stop-interrupt/bridge→runtime.current.ndjson
+@@ -1,7 +1,6 @@
+ {"ts":1796067574963,"run":1796067574164,"seq":5.011363636363637,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/identity\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"providerThreadId\":\"4940429d-e32b-4a04-97fe-2ba8a8fdd16c\",\"sessionRestorable\":true}}"}
+ {"ts":1796067574964,"run":1796067574164,"seq":5.0227272727272725,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"session.reset\"}]}}"}
+ {"ts":1796067574965,"run":1796067574164,"seq":5.034090909090909,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"extension.state\",\"extensionKind\":\"bb/session-options\",\"payload\":{\"options\":[{\"id\":\"_bb/legacy-mode\",\"label\":\"Mode\",\"category\":\"mode\",\"type\":\"select\",\"value\":\"default\",\"values\":[{\"id\":\"default\",\"label\":\"Agent\"},{\"id\":\"plan\",\"label\":\"Plan\"},{\"id\":\"ask\",\"label\":\"Ask\"}]}]}}]}}"}
+-{"ts":1796067574966,"run":1796067574164,"seq":5.045454545454546,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":0,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067574967,"run":1796067574164,"seq":5.056818181818182,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"providerThreadId\":\"4940429d-e32b-4a04-97fe-2ba8a8fdd16c\",\"sessionRestorable\":true}}"}
+ {"ts":1796067584053,"run":1796067574164,"seq":28.011363636363637,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.open\"}]}}"}
+ {"ts":1796067584054,"run":1796067574164,"seq":28.022727272727273,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"input.accepted\",\"clientRequestId\":\"creq_jgqkj46hv6\"}]}}"}
+@@ -65,7 +64,7 @@
+ {"ts":1796067584112,"run":1796067574164,"seq":28.681818181818183,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\".\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\".\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+ {"ts":1796067584113,"run":1796067574164,"seq":28.693181818181817,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"item.open\",\"key\":{\"providerItemId\":\"call-2a50aae4-a681-4f91-84f4-d31f96e06804-0\\nfc_2e8d0d8b-62ab-42ff-938e-633146de05f4_0\"},\"item\":{\"type\":\"command\",\"command\":\"sleep 120\",\"cwd\":\"/home/user/.bb-dev/worktrees-bb-grok-build-unified-7ea97bb3eb93/plugins/environment-git-worktree/host-data/worktrees/thr_y4jbe7bv6w-1/rec-ws\"},\"presentation\":{\"label\":{\"pending\":\"Running command\",\"completed\":\"Ran command\"},\"icon\":{\"glyph\":\"Terminal\"},\"title\":\"sleep 120\"},\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"update\":{\"toolCallId\":\"call-2a50aae4-a681-4f91-84f4-d31f96e06804-0\\nfc_2e8d0d8b-62ab-42ff-938e-633146de05f4_0\",\"title\":\"run_terminal_command\",\"rawInput\":{\"command\":\"sleep 120\",\"description\":\"Sleep 120 seconds in foreground\"},\"sessionUpdate\":\"tool_call\",\"_meta\":{\"x.ai/tool\":{\"version\":1,\"name\":\"run_terminal_command\",\"kind\":\"execute\",\"namespace\":\"grok_build\",\"label\":\"Run Command\",\"read_only\":false}}}}},\"rawType\":\"acp/update:tool_call\"}}]}}"}
+ {"ts":1796067584114,"run":1796067574164,"seq":28.704545454545453,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"unhandled\",\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"update\":{\"toolCallId\":\"call-2a50aae4-a681-4f91-84f4-d31f96e06804-0\\nfc_2e8d0d8b-62ab-42ff-938e-633146de05f4_0\",\"title\":\"Execute `sleep 120`\",\"kind\":\"execute\",\"content\":[{\"type\":\"content\",\"content\":{\"type\":\"text\",\"text\":\"Sleep 120 seconds in foreground\"}}],\"locations\":[],\"rawInput\":{\"variant\":\"Bash\",\"command\":\"sleep 120\",\"description\":\"Sleep 120 seconds in foreground\",\"is_background\":false},\"sessionUpdate\":\"tool_call_update\",\"_meta\":{\"x.ai/tool\":{\"version\":1,\"name\":\"run_terminal_command\",\"kind\":\"execute\",\"namespace\":\"grok_build\",\"label\":\"Run Command\",\"read_only\":false,\"input\":{\"command\":\"sleep 120\",\"description\":\"Sleep 120 seconds in foreground\"}}}}}},\"rawType\":\"acp/update:tool_call_update\",\"vouchedTurn\":false,\"onlyIfNoTurn\":true}]}}"}
+-{"ts":1796067610576,"run":1796067574164,"seq":160.01136363636363,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":25612,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
++{"ts":1796067610576,"run":1796067574164,"seq":160.01136363636363,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":26027,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067610577,"run":1796067574164,"seq":160.02272727272728,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"item.close\",\"key\":{\"providerItemId\":\"call-2a50aae4-a681-4f91-84f4-d31f96e06804-0\\nfc_2e8d0d8b-62ab-42ff-938e-633146de05f4_0\"},\"status\":\"interrupted\",\"aggregatedOutput\":\"Sleep 120 seconds in foreground\",\"resultText\":\"Sleep 120 seconds in foreground\",\"item\":{\"type\":\"command\",\"command\":\"sleep 120\",\"cwd\":\"/home/user/.bb-dev/worktrees-bb-grok-build-unified-7ea97bb3eb93/plugins/environment-git-worktree/host-data/worktrees/thr_y4jbe7bv6w-1/rec-ws\"},\"presentation\":{\"label\":{\"pending\":\"Running command\",\"completed\":\"Ran command\"},\"icon\":{\"glyph\":\"Terminal\"},\"title\":\"sleep 120\"}},{\"kind\":\"turn.boundary\",\"status\":\"interrupted\",\"claimIfIdle\":true}]}}"}
+ {"ts":1796067610578,"run":1796067574164,"seq":160.0340909090909,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"ok\":true}}"}
+ {"ts":1796067625975,"run":1796067624963,"seq":5.011363636363637,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/identity\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"providerThreadId\":\"4940429d-e32b-4a04-97fe-2ba8a8fdd16c\",\"sessionRestorable\":true}}"}
+@@ -81,6 +80,6 @@
+ {"ts":1796067636941,"run":1796067624963,"seq":28.079545454545453,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\" wants me to reply\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\" wants me to reply\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796067636942,"run":1796067624963,"seq":28.09090909090909,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\" with just the number for 2+2, which is 4.\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\" with just the number for 2+2, which is 4.\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796067636943,"run":1796067624963,"seq":28.102272727272727,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\"4\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"4\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+-{"ts":1796067636944,"run":1796067624963,"seq":28.113636363636363,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":26168,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
++{"ts":1796067636944,"run":1796067624963,"seq":28.113636363636363,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":26215,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067636945,"run":1796067624963,"seq":28.125,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.boundary\",\"status\":\"completed\",\"claimIfIdle\":true}]}}"}
+ {"ts":1796067636946,"run":1796067624963,"seq":28.136363636363637,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_y4jbe7bv6w\",\"deltas\":[{\"kind\":\"thread.name\",\"name\":\"Answer Two Plus Two With Number Only\",\"source\":\"agent\"}]}}"}
+diff --git a/packages/provider-bridge-protocol/recordings/acp-grok/subagent/bridge→runtime.current.ndjson b/packages/provider-bridge-protocol/recordings/acp-grok/subagent/bridge→runtime.current.ndjson
+index 7febf0f3b..9ebf7af6d 100644
+--- a/packages/provider-bridge-protocol/recordings/acp-grok/subagent/bridge→runtime.current.ndjson
++++ b/packages/provider-bridge-protocol/recordings/acp-grok/subagent/bridge→runtime.current.ndjson
+@@ -1,7 +1,6 @@
+ {"ts":1796067712050,"run":1796067711819,"seq":5.009803921568627,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/identity\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"providerThreadId\":\"4ccfb6d4-7e52-4dbf-a598-805a39fc174b\",\"sessionRestorable\":true}}"}
+ {"ts":1796067712051,"run":1796067711819,"seq":5.019607843137255,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"deltas\":[{\"kind\":\"session.reset\"}]}}"}
+ {"ts":1796067712052,"run":1796067711819,"seq":5.029411764705882,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"deltas\":[{\"kind\":\"extension.state\",\"extensionKind\":\"bb/session-options\",\"payload\":{\"options\":[{\"id\":\"_bb/legacy-mode\",\"label\":\"Mode\",\"category\":\"mode\",\"type\":\"select\",\"value\":\"default\",\"values\":[{\"id\":\"default\",\"label\":\"Agent\"},{\"id\":\"plan\",\"label\":\"Plan\"},{\"id\":\"ask\",\"label\":\"Ask\"}]}]}}]}}"}
+-{"ts":1796067712053,"run":1796067711819,"seq":5.03921568627451,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":0,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067712054,"run":1796067711819,"seq":5.049019607843137,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"providerThreadId\":\"4ccfb6d4-7e52-4dbf-a598-805a39fc174b\",\"sessionRestorable\":true}}"}
+ {"ts":1796067715289,"run":1796067711819,"seq":28.00980392156863,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.open\"}]}}"}
+ {"ts":1796067715290,"run":1796067711819,"seq":28.019607843137255,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"deltas\":[{\"kind\":\"input.accepted\",\"clientRequestId\":\"creq_gh97s33u7i\"}]}}"}
+@@ -96,5 +95,5 @@
+ {"ts":1796067715379,"run":1796067711819,"seq":28.892156862745097,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\" Recording\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\" Recording\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+ {"ts":1796067715380,"run":1796067711819,"seq":28.901960784313726,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\" workspace\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\" workspace\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+ {"ts":1796067715381,"run":1796067711819,"seq":28.91176470588235,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\"`\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"`\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+-{"ts":1796067715382,"run":1796067711819,"seq":28.92156862745098,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":106298,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
++{"ts":1796067715382,"run":1796067711819,"seq":28.92156862745098,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":27672,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796067715383,"run":1796067711819,"seq":28.931372549019606,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_ywp9mhn27b\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.boundary\",\"status\":\"completed\",\"claimIfIdle\":true}]}}"}
+diff --git a/packages/provider-bridge-protocol/recordings/acp-grok/turn-tools/bridge→runtime.current.ndjson b/packages/provider-bridge-protocol/recordings/acp-grok/turn-tools/bridge→runtime.current.ndjson
+index 78207791f..9c0bee595 100644
+--- a/packages/provider-bridge-protocol/recordings/acp-grok/turn-tools/bridge→runtime.current.ndjson
++++ b/packages/provider-bridge-protocol/recordings/acp-grok/turn-tools/bridge→runtime.current.ndjson
+@@ -1,7 +1,6 @@
+ {"ts":1796066846249,"run":1796066845654,"seq":5.015625,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/identity\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"providerThreadId\":\"9a109c40-0657-4a0d-9ebe-3fc6cb267d1a\",\"sessionRestorable\":true}}"}
+ {"ts":1796066846250,"run":1796066845654,"seq":5.03125,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"deltas\":[{\"kind\":\"session.reset\"}]}}"}
+ {"ts":1796066846251,"run":1796066845654,"seq":5.046875,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"deltas\":[{\"kind\":\"extension.state\",\"extensionKind\":\"bb/session-options\",\"payload\":{\"options\":[{\"id\":\"_bb/legacy-mode\",\"label\":\"Mode\",\"category\":\"mode\",\"type\":\"select\",\"value\":\"default\",\"values\":[{\"id\":\"default\",\"label\":\"Agent\"},{\"id\":\"plan\",\"label\":\"Plan\"},{\"id\":\"ask\",\"label\":\"Ask\"}]}]}}]}}"}
+-{"ts":1796066846252,"run":1796066845654,"seq":5.0625,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":0,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796066846253,"run":1796066845654,"seq":5.078125,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"providerThreadId\":\"9a109c40-0657-4a0d-9ebe-3fc6cb267d1a\",\"sessionRestorable\":true}}"}
+ {"ts":1796066860207,"run":1796066845654,"seq":28.015625,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.open\"}]}}"}
+ {"ts":1796066860208,"run":1796066845654,"seq":28.03125,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"deltas\":[{\"kind\":\"input.accepted\",\"clientRequestId\":\"creq_b638dxntgv\"}]}}"}
+@@ -58,5 +57,5 @@
+ {"ts":1796066860259,"run":1796066845654,"seq":28.828125,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\" reply\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\" reply\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796066860260,"run":1796066845654,"seq":28.84375,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\" with the printed number only.\\n\\nThe printed number is 2.\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\" with the printed number only.\\n\\nThe printed number is 2.\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796066860261,"run":1796066845654,"seq":28.859375,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\"2\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"2\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+-{"ts":1796066860262,"run":1796066845654,"seq":28.875,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":129701,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
++{"ts":1796066860262,"run":1796066845654,"seq":28.875,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":26291,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796066860263,"run":1796066845654,"seq":28.890625,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_fazpnt5bwe\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.boundary\",\"status\":\"completed\",\"claimIfIdle\":true}]}}"}
+diff --git a/packages/provider-bridge-protocol/recordings/acp-grok/user-question/bridge→runtime.current.ndjson b/packages/provider-bridge-protocol/recordings/acp-grok/user-question/bridge→runtime.current.ndjson
+index 9f411cc57..87ad5b06a 100644
+--- a/packages/provider-bridge-protocol/recordings/acp-grok/user-question/bridge→runtime.current.ndjson
++++ b/packages/provider-bridge-protocol/recordings/acp-grok/user-question/bridge→runtime.current.ndjson
+@@ -1,7 +1,6 @@
+ {"ts":1796068860272,"run":1796068859743,"seq":5.017543859649122,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/identity\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"providerThreadId\":\"2f03ad6d-b0e0-45ed-b9cb-8782b11de2f8\",\"sessionRestorable\":true}}"}
+ {"ts":1796068860273,"run":1796068859743,"seq":5.035087719298246,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"deltas\":[{\"kind\":\"session.reset\"}]}}"}
+ {"ts":1796068860274,"run":1796068859743,"seq":5.052631578947368,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"deltas\":[{\"kind\":\"extension.state\",\"extensionKind\":\"bb/session-options\",\"payload\":{\"options\":[{\"id\":\"_bb/legacy-mode\",\"label\":\"Mode\",\"category\":\"mode\",\"type\":\"select\",\"value\":\"default\",\"values\":[{\"id\":\"default\",\"label\":\"Agent\"},{\"id\":\"plan\",\"label\":\"Plan\"},{\"id\":\"ask\",\"label\":\"Ask\"}]}]}}]}}"}
+-{"ts":1796068860275,"run":1796068859743,"seq":5.0701754385964914,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":0,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796068860276,"run":1796068859743,"seq":5.087719298245614,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"providerThreadId\":\"2f03ad6d-b0e0-45ed-b9cb-8782b11de2f8\",\"sessionRestorable\":true}}"}
+ {"ts":1796068868373,"run":1796068859743,"seq":30.017543859649123,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.open\"}]}}"}
+ {"ts":1796068868374,"run":1796068859743,"seq":30.035087719298247,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"deltas\":[{\"kind\":\"input.accepted\",\"clientRequestId\":\"creq_viini6knur\"}]}}"}
+@@ -51,5 +50,5 @@
+ {"ts":1796068868418,"run":1796068859743,"seq":30.80701754385965,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\"space\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"space\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+ {"ts":1796068868419,"run":1796068859743,"seq":30.82456140350877,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\" ind\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\" ind\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+ {"ts":1796068868420,"run":1796068859743,"seq":30.842105263157894,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\"ents\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"ents\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+-{"ts":1796068868421,"run":1796068859743,"seq":30.859649122807017,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":51760,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
++{"ts":1796068868421,"run":1796068859743,"seq":30.859649122807017,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":26208,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796068868422,"run":1796068859743,"seq":30.87719298245614,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_9n4n8ibyac\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.boundary\",\"status\":\"completed\",\"claimIfIdle\":true}]}}"}
+diff --git a/packages/provider-bridge-protocol/recordings/acp-grok/web-search/bridge→runtime.current.ndjson b/packages/provider-bridge-protocol/recordings/acp-grok/web-search/bridge→runtime.current.ndjson
+index b13dddb9c..a820efb41 100644
+--- a/packages/provider-bridge-protocol/recordings/acp-grok/web-search/bridge→runtime.current.ndjson
++++ b/packages/provider-bridge-protocol/recordings/acp-grok/web-search/bridge→runtime.current.ndjson
+@@ -1,7 +1,6 @@
+ {"ts":1796068900861,"run":1796068900179,"seq":5.012658227848101,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/identity\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"providerThreadId\":\"b5742904-de06-4cc4-a8ba-6c45e74a5317\",\"sessionRestorable\":true}}"}
+ {"ts":1796068900862,"run":1796068900179,"seq":5.025316455696203,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"deltas\":[{\"kind\":\"session.reset\"}]}}"}
+ {"ts":1796068900863,"run":1796068900179,"seq":5.037974683544304,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"deltas\":[{\"kind\":\"extension.state\",\"extensionKind\":\"bb/session-options\",\"payload\":{\"options\":[{\"id\":\"_bb/legacy-mode\",\"label\":\"Mode\",\"category\":\"mode\",\"type\":\"select\",\"value\":\"default\",\"values\":[{\"id\":\"default\",\"label\":\"Agent\"},{\"id\":\"plan\",\"label\":\"Plan\"},{\"id\":\"ask\",\"label\":\"Ask\"}]}]}}]}}"}
+-{"ts":1796068900864,"run":1796068900179,"seq":5.050632911392405,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":0,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796068900865,"run":1796068900179,"seq":5.063291139240507,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"providerThreadId\":\"b5742904-de06-4cc4-a8ba-6c45e74a5317\",\"sessionRestorable\":true}}"}
+ {"ts":1796068907069,"run":1796068900179,"seq":28.0126582278481,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.open\"}]}}"}
+ {"ts":1796068907070,"run":1796068900179,"seq":28.025316455696203,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"deltas\":[{\"kind\":\"input.accepted\",\"clientRequestId\":\"creq_g24cd75pz9\"}]}}"}
+@@ -73,5 +72,5 @@
+ {"ts":1796068907136,"run":1796068900179,"seq":28.860759493670887,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\" is sorted newest first.\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\" is sorted newest first.\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796068907137,"run":1796068900179,"seq":28.873417721518987,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"deltas\":[{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\",\"text\":\"\\n\\nThe first entry with lts set is v26.13.1 (Lithium). The current LTS major version is 26.\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"\\n\\nThe first entry with lts set is v26.13.1 (Lithium). The current LTS major version is 26.\"}}}},\"rawType\":\"acp/update:agent_thought_chunk\"}}]}}"}
+ {"ts":1796068907138,"run":1796068900179,"seq":28.88607594936709,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textDelta\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\",\"text\":\"26\",\"noTurnFallback\":{\"raw\":{\"jsonrpc\":\"2.0\",\"method\":\"acp/update\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"26\"}}}},\"rawType\":\"acp/update:agent_message_chunk\"}}]}}"}
+-{"ts":1796068907139,"run":1796068900179,"seq":28.89873417721519,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":120067,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
++{"ts":1796068907139,"run":1796068900179,"seq":28.89873417721519,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"deltas\":[{\"kind\":\"contextWindow\",\"used\":42129,\"size\":256000,\"estimated\":false,\"attach\":\"open\"}]}}"}
+ {"ts":1796068907140,"run":1796068900179,"seq":28.911392405063292,"dir":"bridge→runtime","line":"{\"jsonrpc\":\"2.0\",\"method\":\"thread/delta\",\"params\":{\"threadId\":\"thr_8it2yzmhts\",\"deltas\":[{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"thought\"},\"channel\":\"reasoningText\"},{\"kind\":\"item.textClose\",\"key\":{\"channel\":\"assistant\"},\"channel\":\"agentMessage\"},{\"kind\":\"turn.boundary\",\"status\":\"completed\",\"claimIfIdle\":true}]}}"}
+-- 
+2.47.3
+

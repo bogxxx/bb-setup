@@ -1,0 +1,290 @@
+From 09db9ca145c2b82c6f26ca37d6027093c5f913d5 Mon Sep 17 00:00:00 2001
+From: bogxxx <bogxxx@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 22:04:17 +0000
+Subject: [PATCH 2/2] Send Grok the full context-suffix model id and keep that
+ window when usage omits modelId.
+
+Grok selects the window from the suffix, so a bare catalog id must not replace it or be treated as already selected.
+---
+ .../src/bridge/bridge.test.ts                 | 87 +++++++++++++++++++
+ .../provider-bridge-acp/src/bridge/bridge.ts  | 54 +++++++++---
+ .../src/bridge/fake-acp-agent.mjs             | 29 +++++--
+ 3 files changed, 150 insertions(+), 20 deletions(-)
+
+diff --git a/packages/provider-bridge-acp/src/bridge/bridge.test.ts b/packages/provider-bridge-acp/src/bridge/bridge.test.ts
+index bde7e90e5..0aa5bcdb4 100644
+--- a/packages/provider-bridge-acp/src/bridge/bridge.test.ts
++++ b/packages/provider-bridge-acp/src/bridge/bridge.test.ts
+@@ -5109,6 +5109,93 @@ describe("acp bridge", () => {
+     ]);
+   });
+ 
++  it("sends the full Grok [context=] model id and the bare id when that suffix is cleared", async () => {
++    const requestLog = join(workspaceDir, "grok-context-set-model.jsonl");
++    const launch: AgentLaunchArgs = {
++      dialectId: "grok",
++      envVars: {
++        FAKE_ACP_GROK_CONTEXT: "1",
++        FAKE_ACP_INITIAL_MODEL: "grok-4.7",
++        FAKE_ACP_REQUEST_LOG: requestLog,
++      },
++    };
++    const { providerThreadId } = await startThread({
++      ...launch,
++      model: "grok-4.7[context=500k]",
++    });
++    const turnOptions = (model: string) =>
++      executionOptions({
++        model,
++        providerOptions: launchProviderOptions(launch),
++      });
++    const modelIds = () =>
++      loggedAcpRequests(requestLog)
++        .filter((request) => request.method === "session/set_model")
++        .map((request) => request.params?.modelId);
++
++    expect(modelIds()).toEqual(["grok-4.7[context=500k]"]);
++
++    await completeTurnWith(
++      providerThreadId,
++      "hello",
++      turnOptions("grok-4.7[context=500k]"),
++    );
++    expect(modelIds()).toEqual(["grok-4.7[context=500k]"]);
++
++    await completeTurnWith(providerThreadId, "hello", turnOptions("grok-4.7"));
++    expect(modelIds()).toEqual(["grok-4.7[context=500k]", "grok-4.7"]);
++  });
++
++  it("sends the full Grok [context=] model id through session/set_config_option", async () => {
++    const requestLog = join(workspaceDir, "grok-context-set-config.jsonl");
++    await startThread({
++      dialectId: "grok",
++      model: "claude-opus-5-5[context=1m]",
++      envVars: {
++        FAKE_ACP_GROK_CONTEXT: "1",
++        FAKE_ACP_MODEL_CONFIG: "1",
++        FAKE_ACP_INITIAL_MODEL: "grok-4.7",
++        FAKE_ACP_REQUEST_LOG: requestLog,
++      },
++    });
++
++    expect(
++      loggedAcpRequests(requestLog).flatMap((request) =>
++        request.method === "session/set_config_option" ? [request.params] : [],
++      ),
++    ).toContainEqual({
++      sessionId: expect.any(String),
++      configId: "model",
++      value: "claude-opus-5-5[context=1m]",
++    });
++    expect(
++      loggedAcpRequests(requestLog).some(
++        (request) => request.method === "session/set_model",
++      ),
++    ).toBe(false);
++  });
++
++  it("keeps the selected Grok [context=] window when the prompt result omits modelId", async () => {
++    const { bbThreadId, providerThreadId } = await startThread({
++      dialectId: "grok",
++      model: "grok-4.7[context=500k]",
++      envVars: {
++        FAKE_ACP_GROK_CONTEXT: "1",
++        FAKE_ACP_GROK_CONTEXT_OMIT_MODEL_ID: "1",
++        FAKE_ACP_INITIAL_MODEL: "grok-4.7",
++      },
++    });
++
++    sendTurnRequest("turn/start", providerThreadId, {
++      input: [{ type: "text", text: "hello", mentions: [] }],
++    });
++    await waitForTurnCompleted();
++
++    expect(contextWindowDeltasFor(bbThreadId)).toEqual([
++      { used: 26_291, size: 500_000 },
++    ]);
++  });
++
+   it("updates the Grok context window as the selected model changes", async () => {
+     const launch: AgentLaunchArgs = {
+       dialectId: "grok",
+diff --git a/packages/provider-bridge-acp/src/bridge/bridge.ts b/packages/provider-bridge-acp/src/bridge/bridge.ts
+index 750074c85..a8c7ee8fd 100644
+--- a/packages/provider-bridge-acp/src/bridge/bridge.ts
++++ b/packages/provider-bridge-acp/src/bridge/bridge.ts
+@@ -450,6 +450,16 @@ function grokSelectionKeepsReportedModel(
+   );
+ }
+ 
++function selectedGrokContextWindow(
++  session: AcpThreadSession,
++): number | undefined {
++  const selection = session.construction.modelSelection;
++  if (!selection || !("modelId" in selection)) {
++    return undefined;
++  }
++  return parseGrokContextModelId(selection.modelId).contextWindowTokens;
++}
++
+ function resolveGrokContextWindowForTurn(
+   session: AcpThreadSession,
+   grokUsage: { size?: number; modelId?: string },
+@@ -465,12 +475,17 @@ function resolveGrokContextWindowForTurn(
+     if (selectedWindow !== undefined) {
+       return selectedWindow;
+     }
++    return (
++      grokContextWindowSizeFromSessionModels(
++        session.nativeConfig.models,
++        grokUsage.modelId,
++      ) ?? session.grokContextWindowSize
++    );
+   }
+   return (
+-    grokContextWindowSizeFromSessionModels(
+-      session.nativeConfig.models,
+-      grokUsage.modelId,
+-    ) ?? session.grokContextWindowSize
++    selectedGrokContextWindow(session) ??
++    session.grokContextWindowSize ??
++    grokContextWindowSizeFromSessionModels(session.nativeConfig.models)
+   );
+ }
+ 
+@@ -1765,18 +1780,31 @@ async function selectAcpNativeModel(args: {
+   const { configOptions, models } = session.nativeConfig;
+   const modelOption = findAcpModelConfigOption(configOptions);
+   const availableSessionModels = models?.availableModels ?? [];
+-  const agentModelId = parseGrokContextModelId(selection.modelId).baseModelId;
++  const requestedModelId = selection.modelId;
++  const agentModelId = parseGrokContextModelId(requestedModelId).baseModelId;
+   const sessionModelsIncludeSelection = availableSessionModels.some(
+     (model) => model.modelId === agentModelId,
+   );
+   const optionValue = modelOption?.currentValue;
+-  const optionAlreadySelected =
+-    optionValue === selection.modelId || optionValue === agentModelId;
++  const previous = session.construction.modelSelection;
++  const previousContext =
++    previous && "modelId" in previous
++      ? parseGrokContextModelId(previous.modelId)
++      : undefined;
++  const requestedContext = parseGrokContextModelId(requestedModelId);
++  const dropsContextSuffix =
++    previousContext?.contextWindowTokens !== undefined &&
++    requestedContext.contextWindowTokens === undefined &&
++    previousContext.baseModelId === requestedContext.baseModelId &&
++    previous !== undefined &&
++    "modelId" in previous &&
++    previous.modelId !== requestedModelId;
+   const shouldSetModel =
+-    (modelOption !== undefined && !optionAlreadySelected) ||
++    dropsContextSuffix ||
++    (modelOption !== undefined && optionValue !== requestedModelId) ||
+     (modelOption === undefined &&
+       sessionModelsIncludeSelection &&
+-      models?.currentModelId !== agentModelId);
++      models?.currentModelId !== requestedModelId);
+   if (shouldSetModel) {
+     let configState: AcpConfigStateResult | null = null;
+     let setModel = !modelOption;
+@@ -1787,7 +1815,7 @@ async function selectAcpNativeModel(args: {
+           params: {
+             sessionId: args.sessionId,
+             configId: modelOption.id,
+-            value: agentModelId,
++            value: requestedModelId,
+           },
+           resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
+           timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
+@@ -1802,7 +1830,7 @@ async function selectAcpNativeModel(args: {
+     if (setModel) {
+       configState = await session.connection.request({
+         method: "session/set_model",
+-        params: { sessionId: args.sessionId, modelId: agentModelId },
++        params: { sessionId: args.sessionId, modelId: requestedModelId },
+         resultSchema: z.union([acpConfigStateResultSchema, z.null()]),
+         timeoutMs: ACP_SESSION_CONFIG_TIMEOUT_MS,
+       });
+@@ -1814,13 +1842,13 @@ async function selectAcpNativeModel(args: {
+         withAcpConfigValue(
+           current.configOptions,
+           modelOption?.id,
+-          agentModelId,
++          requestedModelId,
+         ),
+       models:
+         configState?.models ??
+         (current.models && {
+           ...current.models,
+-          currentModelId: agentModelId,
++          currentModelId: requestedModelId,
+         }),
+     };
+   }
+diff --git a/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs b/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs
+index 30e53a43e..316784b45 100755
+--- a/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs
++++ b/packages/provider-bridge-acp/src/bridge/fake-acp-agent.mjs
+@@ -92,7 +92,12 @@
+  *                              first launch
+  * - FAKE_ACP_GROK_CONTEXT=1  → advertise distinct model context windows
+  *                              and a prompt-result _meta.totalTokens occupied
+- *                              count (not usage.inputTokens)
++ *                              count (not usage.inputTokens). A [context=]
++ *                              model id is accepted on session/set_model and
++ *                              session/set_config_option; the prompt echoes
++ *                              the base id.
++ * - FAKE_ACP_GROK_CONTEXT_OMIT_MODEL_ID=1
++ *                              → that prompt _meta has no modelId
+  * - FAKE_ACP_COMPACT_STOP_REASON
+  *                            → stop reason returned for /compact
+  * - FAKE_ACP_COMPACT_UPDATE_STATUS
+@@ -1231,7 +1236,9 @@ async function handlePrompt(message) {
+           ? {
+               _meta: {
+                 totalTokens: 26_291,
+-                modelId: selectedModel,
++                ...(process.env.FAKE_ACP_GROK_CONTEXT_OMIT_MODEL_ID === "1"
++                  ? {}
++                  : { modelId: selectedModel }),
+                 inputTokens: 129_701,
+                 usage: { inputTokens: 129_701, totalTokens: 130_169 },
+               },
+@@ -1531,11 +1538,19 @@ async function handleMessage(message) {
+           });
+           return;
+         }
+-        const availableModels = grokModels ? grokModelOptions() : fakeModels;
++        const acceptedModelId =
++          grokContext && typeof value === "string"
++            ? grokContextBaseModelId(value)
++            : value;
++        const availableModels = grokModels
++          ? grokModelOptions()
++          : grokContext
++            ? grokContextCatalog()
++            : fakeModels;
+         if (
+-          (!grokModels && !modelConfig) ||
+-          typeof value !== "string" ||
+-          !availableModels.some((model) => model.value === value)
++          (!grokModels && !modelConfig && !grokContext) ||
++          typeof acceptedModelId !== "string" ||
++          !availableModels.some((model) => model.value === acceptedModelId)
+         ) {
+           send({
+             jsonrpc: "2.0",
+@@ -1553,7 +1568,7 @@ async function handleMessage(message) {
+         const previousConfig = configState();
+         const previousModel = selectedModel;
+         if (value !== "fake/strong" || modelConfigReply !== "stale") {
+-          selectedModel = value;
++          selectedModel = acceptedModelId;
+         }
+         const result = emptyModelResult ? {} : configState();
+         if (value === "fake/strong") {
+-- 
+2.47.3
+

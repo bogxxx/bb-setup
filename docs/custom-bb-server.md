@@ -4,10 +4,10 @@ The bb server on `oracle` (bogxxx.getbb.app) runs bb built from source instead o
 
 | | |
 |---|---|
-| Running | `app-versions/0.51.0-custom-d410f427-ctx`, a copy of `0.51.0-custom-d410f427` (package version still `0.51.0+d410f427`) with the context-window displayName patch. The previous directory remains a rollback target. |
-| Rollback targets | `app-versions/0.50.1+copilot-mcp-warn` (previous live build: 0.50.1 + sidebar fixes + Copilot warning fix; still has acp-cursor), `0.50.1-sidebar-nesting-9`, `0.50.1-sidebar-nesting-8`, `0.50.1` (stock). Switch back with `scripts/switch-bb-app-version.sh <name>`. A pre-switch backup (bb.db copy, plugin DB snapshots, unit file) is in `~/backups/bb-upgrade-0.51.0-20261209T012310Z/`. |
+| Running | `app-versions/0.51.0-custom-d410f427-ctx-suffix` (package version still `0.51.0+d410f427`). Rollback is `0.51.0-custom-d410f427-ctx-meter`, then `0.51.0-custom-d410f427-ctx`. The `ctx` and `ctx-meter` directories remain on disk. |
+| Rollback targets | `0.51.0-custom-d410f427-ctx-meter`, then `0.51.0-custom-d410f427-ctx` (both remain on disk). Older: `app-versions/0.50.1+copilot-mcp-warn` (previous live build: 0.50.1 + sidebar fixes + Copilot warning fix; still has acp-cursor), `0.50.1-sidebar-nesting-9`, `0.50.1-sidebar-nesting-8`, `0.50.1` (stock). Switch back with `scripts/switch-bb-app-version.sh <name>`. A pre-switch backup (bb.db copy, plugin DB snapshots, unit file) is in `~/backups/bb-upgrade-0.51.0-20261209T012310Z/`. |
 | Base | get-bb/bb tag `desktop-v0.51.0` (`2f766f523f`, package 0.51.0) |
-| Source | fork `bohdan-krechko-akerbp/bb`, branch `custom-0.51.0`, tip `d410f4272b` (2 commits on top of the tag: `6adf5ddeee` sidebar port, `d410f4272b` Copilot MCP warning fix). The version bump to `0.51.0+d410f427` in `packages/bb-app/package.json` is not committed, as in earlier deploys. The older 0.50.1 line is branch `deploy/sidebar-archived-paste-title` (tip `b9bfefcf`, fork `main` matches it). |
+| Source | fork `bogxxx/bb`, branch `custom-0.51.0`, tip `09db9ca14`. On top of `d410f4272`: `8719c3b51` (occupied count is `_meta.totalTokens`, selected window including `[context=]`, no session-start used 0) and `09db9ca14` (`session/set_model` and `session/set_config_option` receive the full `[context=]` id, and a prompt result with no modelId keeps that selected window). The branch also has `6adf5ddee` (sidebar port) and `d410f4272` (Copilot MCP warning fix). The version bump to `0.51.0+d410f427` in `packages/bb-app/package.json` is not committed, as in earlier deploys. The older 0.50.1 line is branch `deploy/sidebar-archived-paste-title` (tip `b9bfefcf`, `bohdan-krechko-akerbp/bb` `main` matches it). |
 | Unit | `~/.config/systemd/user/bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service`; its `ExecStart` names the app version |
 
 The unit runs three things from this build: the server, the web app it serves, and oracle's own host daemon. Daemons on other machines are matched by protocol version: the server (protocol 286) rejects an older daemon (0.50.1 = 284) unless it has auto-update on, in which case it installs the server's bb-app. grok-box did this on 9 Dec 02:58. MacBook and predator were offline at the switch; their daemons update (or need a manual update) when they reconnect.
@@ -137,7 +137,18 @@ Expect `bb` commands to fail for a few seconds while the server and host daemon 
 
 ## Context-window labels (2026-12-09)
 
-`app-versions/0.51.0-custom-d410f427-ctx` is a copy of `0.51.0-custom-d410f427`. The only code change is `appendCustomModels` in `node_modules/bb-app/server/dist/start-server.js`. When a custom model id is already in the catalog and its `displayName` is a non-empty string, that display name is applied onto the existing model, so the standard window is labeled (for example "Grok 4.7 (256K)"). A custom id that is not in the catalog, such as `grok-4.7[context=500k]`, is still added, and a `[context=]` id is inserted immediately after its bare id. `scripts/grok-context-models.py` writes one `customModels` row per reported window. Grok spawn explore, contribute, and the Grok plan and review fallbacks use `grok-4.7[context=500k]`. In-process pins with no `context=` keep the standard window. Switch back with `scripts/switch-bb-app-version.sh 0.51.0-custom-d410f427` if this copy misbehaves.
+`app-versions/0.51.0-custom-d410f427-ctx` is a copy of `0.51.0-custom-d410f427`. The only code change is `appendCustomModels` in `node_modules/bb-app/server/dist/start-server.js`. When a custom model id is already in the catalog and its `displayName` is a non-empty string, that display name is applied onto the existing model, so the standard window is labeled (for example "Grok 4.7 (256K)"). A custom id that is not in the catalog, such as `grok-4.7[context=500k]`, is still added, and a `[context=]` id is inserted immediately after its bare id. `scripts/grok-context-models.py` writes one `customModels` row per reported window. Grok spawn explore, contribute, and the Grok plan and review fallbacks use `grok-4.7[context=500k]`. In-process pins with no `context=` keep the standard window. Switch back with `scripts/switch-bb-app-version.sh 0.51.0-custom-d410f427` if this copy misbehaves. The running build is the later `ctx-suffix` directory; see below.
+
+## Context meter (2026-12-09)
+
+The running build is `app-versions/0.51.0-custom-d410f427-ctx-suffix` (package version still `0.51.0+d410f427`). Rollback is `0.51.0-custom-d410f427-ctx-meter`, then `0.51.0-custom-d410f427-ctx`. The `ctx` and `ctx-meter` directories remain on disk.
+
+Source is fork `bogxxx/bb`, branch `custom-0.51.0`, tip `09db9ca14`. The two commits on top of `d410f4272`:
+
+- `8719c3b51` — occupied count is `_meta.totalTokens`, selected window including `[context=]`, no session-start used 0.
+- `09db9ca14` — `session/set_model` and `session/set_config_option` receive the full `[context=]` id, and a prompt result with no modelId keeps that selected window.
+
+The same diffs are in [`patches/grok-context-meter/`](../patches/grok-context-meter/).
 
 ## Grok Build on oracle (2026-12-09)
 
