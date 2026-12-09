@@ -4,27 +4,32 @@ The bb server on `oracle` (bogxxx.getbb.app) runs bb built from source instead o
 
 | | |
 |---|---|
-| Running | `app-versions/0.50.1-sidebar-nesting-9`, package version `0.50.1+b9bfefcf`, live since 2026-12-07 |
-| Rollback targets | `app-versions/0.50.1-sidebar-nesting-8` (same fixes, except that archiving a snoozed parent briefly flashes the sidebar to loading); `app-versions/0.50.1` is the stock release |
-| Base | get-bb/bb `562cbc39` (desktop-nightly-25), package version 0.50.1 |
-| Source | fork `bohdan-krechko-akerbp/bb`, branch `deploy/sidebar-archived-paste-title`, tip `b9bfefcf`. Fork `main` matches it (merge `b0415172`, PR #5). |
+| Running | `app-versions/0.51.0-custom-d410f427`, package version `0.51.0+d410f427`, live since 2026-12-09 02:58 Oslo |
+| Rollback targets | `app-versions/0.50.1+copilot-mcp-warn` (previous live build: 0.50.1 + sidebar fixes + Copilot warning fix; still has acp-cursor), `0.50.1-sidebar-nesting-9`, `0.50.1-sidebar-nesting-8`, `0.50.1` (stock). Switch back with `scripts/switch-bb-app-version.sh <name>`. A pre-switch backup (bb.db copy, plugin DB snapshots, unit file) is in `~/backups/bb-upgrade-0.51.0-20261209T012310Z/`. |
+| Base | get-bb/bb tag `desktop-v0.51.0` (`2f766f523f`, package 0.51.0) |
+| Source | fork `bohdan-krechko-akerbp/bb`, branch `custom-0.51.0`, tip `d410f4272b` (2 commits on top of the tag: `6adf5ddeee` sidebar port, `d410f4272b` Copilot MCP warning fix). The version bump to `0.51.0+d410f427` in `packages/bb-app/package.json` is not committed, as in earlier deploys. The older 0.50.1 line is branch `deploy/sidebar-archived-paste-title` (tip `b9bfefcf`, fork `main` matches it). |
 | Unit | `~/.config/systemd/user/bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service`; its `ExecStart` names the app version |
 
-The unit runs three things from this build: the server, the web app it serves, and oracle's own host daemon. Other machines keep their npm `bb-app` 0.50.1 host daemon.
+The unit runs three things from this build: the server, the web app it serves, and oracle's own host daemon. Daemons on other machines are matched by protocol version: the server (protocol 286) rejects an older daemon (0.50.1 = 284) unless it has auto-update on, in which case it installs the server's bb-app. grok-box did this on 9 Dec 02:58. MacBook and predator were offline at the switch; their daemons update (or need a manual update) when they reconnect.
 
-All other build dirs were deleted on 2026-12-07. The server reports that 0.51.0 is available. Updating to stock bb drops every fix below until the build is redeployed from the fork.
+## 0.51.0 regression to know about: the Cursor provider is gone
+
+Upstream 0.51.0 replaced the `acp-cursor` provider with the unified Grok Build provider (`acp-grok`, upstream PR #8405). `bb provider list --all` on this server no longer lists Cursor. `acp-grok` needs the `grok` CLI, which is not installed on oracle (`spawn grok ENOENT`), and a `grok login`. 411 existing threads and automation `auto_kxzgslkdljk` (Wispr Flow Meetings Sync, provider acp-cursor, model grok-4.7) still reference `acp-cursor`. Use claude-code, codex, copilot or antigravity for new threads until Grok Build is installed and signed in, or roll back to `0.50.1+copilot-mcp-warn`. Rolling back also needs the grok-box daemon on 0.50.1, because a newer daemon is refused by an older server.
 
 ## Fixes in the build
 
-Fork PRs #1 to #4 in `bohdan-krechko-akerbp/bb`:
+Fork PRs #1 to #4 in `bohdan-krechko-akerbp/bb` (ported unchanged to 0.51.0, no conflicts):
 
 - **#1 Archived children.** Archived children nest under their parents. All archived threads load (no cap). Hidden parents load as anchor rows.
 - **#2 Order and forks.** Archived rows sort by `archivedAt`, newest first. Forks nest under their source (`originKind` fork plus `sourceThreadId`). Unread grouping no longer hoists archived rows.
 - **#3 Snoozed trees.** With Archived on, a snoozed parent (Superhuman "Snooze Old Threads") shows its whole hidden live subtree, rendered once with no pop-in.
 - **#4 Hidden-row marker.** Hidden but not archived rows show a closed-eye "Hidden, not archived" marker and keep the Archive button. A refetch no longer drops the sidebar to the skeleton or scrolls it to the top.
-- **Thread titles from pasted text.** The composer turns a paste of 5000+ characters into a `Pasted text.txt` attachment. A thread started from only that attachment got no title and showed `Thread thr_xxxx`, and `bb thread regenerate-title` returned 409. The server now reads the start of the pasted text for the fallback title, the generated title and title regeneration. Upstream: issue [get-bb/bb#8395](https://github.com/get-bb/bb/issues/8395) and PR [get-bb/bb#8396](https://github.com/get-bb/bb/pull/8396) (commit `048e2c13` on branch `fix/thread-title-from-pasted-text` in the `bohdan-krechko-akerbp/bb` fork). The contributor gate closed the PR. It reopens after a maintainer approves the author in the bb Discord `#contributors` channel. After it reopens, turn on "Allow edits by maintainers".
+- **Copilot bb-bridge warning (new commit `d410f4272b`).** New GitHub Copilot sessions are not offered the `bb-bridge` MCP server, so Copilot no longer prints `Warning: 1 MCP server was blocked by policy: 'bb-bridge'`. Cursor and Claude still get bb-bridge. A real policy notice for another server is emitted as its own message ending in a newline. New file `packages/provider-bridge-acp/src/mcp-policy-warning.ts` (`classifyAcpMcpPolicyWarning`), changes in `bridge.ts` and `tool-proxy-mcp.ts`. This was recovered from an uncommitted diff on the Mac (copy of the original patch: Mac `~/src/bb-patches/copilot-mcp-warn.patch`, base 85c8ec74). The `return []` in `buildDynamicToolMcpServer` became `return null` for 0.51.0.
+- **Thread titles from pasted text: now upstream.** 0.51.0 has it (upstream #8416, `readTextAttachmentPrefix`), so the fork's server change was dropped. Fork PR get-bb/bb#8396 is obsolete.
 
-Once a bb release has all of these fixes, switch the unit back to the npm release.
+Verification markers in the built package: `classifyAcpMcpPolicyWarning` (provider-acp host.js and server.js), `Hidden, not archived` (builtin-plugins/thread-list/dist/app.js), `readTextAttachmentPrefix` (server/dist/start-server.js). Tests on the branch: provider-bridge-acp 653 pass, thread-list 525 pass, app 209 pass, server title tests 31 pass; typecheck passes.
+
+Once a bb release has the sidebar and Copilot fixes, switch the unit back to the npm release.
 
 ## Data change
 
@@ -119,3 +124,13 @@ Expect `bb` commands to fail for a few seconds while the server and host daemon 
 
 - Superhuman's "Snooze Old Threads" (3 days, hourly) hides old top-level threads and all their children. They appear only in the Archived view, with the hidden marker.
 - A `bb thread spawn` without `--parent-self` creates an unlinked top-level thread. AGENTS.md requires `--parent-self`.
+
+## Rebuild notes for 0.51.0 (done 2026-12-09)
+
+- Worktree on the Mac: `~/src/bb-custom-0.51.0` (branch `custom-0.51.0`, from tag `desktop-v0.51.0`). Create with `git worktree add ~/src/bb-custom-0.51.0 -b custom-0.51.0 <tag commit>`. `git fetch origin --tags` reports rejected moving tags (desktop-latest, desktop-nightly); that is harmless.
+- Turbo needs `pnpm` on PATH: use a shim `/tmp/bb051-bin/pnpm` that runs `npx -y pnpm@9.15.0 "$@"`.
+- In 0.51.0 the root build already writes the thread-list bundle into the package, so the manual `prepare-bundled` copy is a no-op. The app entry is `app/dist/assets/index-<hash>.js`, so the old `app/dist/index-` grep finds nothing.
+- Tarball: `npm pack` gives `bb-app-0.51.0+<sha>.tgz` (30.6 MB). Dependencies must equal stock 0.51.0 (they do), because oracle installs it by swapping the `bb-app` folder into a copy of the running version.
+- Transfer used: `python3 -m http.server --bind <Mac tailscale ip>` in a bb terminal on the Mac, `curl` on oracle, sha256 compared (da800adc...2ff2c), then the server was closed. The build thread was Claude Code (Opus 5.5, medium) thr_arjqyvd59k on the MacBook.
+- The switch ran as `systemd-run --user --unit=bb-switch-1796781526 scripts/switch-bb-app-version.sh 0.51.0-custom-d410f427`; status in `bb-app-switch.status`; unit backup `.service.bak-20261209015846`.
+- Before the next upgrade, compare `bb provider list --all` with the old build, since upstream removes providers (Cursor in 0.51.0).
