@@ -9,7 +9,7 @@ Run source-grounded research in NotebookLM (Gemini Notebook) with the notebooklm
 
 ## Scope
 
-NotebookLM / Gemini Notebook via notebooklm-py 0.8.7. This is not generic Gemini chat, not a local HTML deck (deck-and-screen or slide-brief), not a BB Docs vault, and not an animation scene. Do not vendor the package's Claude skill named notebooklm.
+NotebookLM / Gemini Notebook via notebooklm-py 0.8.7. This is not generic Gemini chat, not a local HTML deck (html-presentation or slide-brief), not a BB Docs vault, and not an animation scene. Do not vendor the package's Claude skill named notebooklm.
 
 ## Preflight
 

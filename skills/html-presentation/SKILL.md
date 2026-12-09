@@ -1,9 +1,9 @@
 ---
-name: deck-and-screen
-description: "Build either a standalone single-file 16:9 HTML slide deck or a deliberate web interface screen, rather than a slide-brief, pptx presentation, inline-vis chat chart, or animation scene."
+name: html-presentation
+description: "Build a presentation as a standalone single-file 16:9 HTML slide deck with speaker notes, or build a deliberate web interface screen. Use when the user asks for a presentation, slides, a talk deck, or a designed HTML screen. Leave a written slide-by-slide brief to slide-brief, a .pptx or .potx file to the Office skill, a chat chart to inline-vis, and a motion explainer to animation."
 ---
 
-# Deck and screen
+# HTML presentation
 
 Build a standalone 16:9 HTML slide deck or a web interface screen. Think through the audience, the structure, and the emphasis. The scripts do the mechanical file work so the stage stays fixed and the source data does not have to be retyped by hand.
 

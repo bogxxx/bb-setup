@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print one deck-and-screen mood from assets/moods.json."""
+"""Print one html-presentation mood from assets/moods.json."""
 
 import argparse
 import json
@@ -94,7 +94,7 @@ def emit(mood):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Print one deck-and-screen mood.")
+    parser = argparse.ArgumentParser(description="Print one html-presentation mood.")
     parser.add_argument("--mood", help="Mood slug")
     parser.add_argument("query", nargs="?", help="Words that select one mood")
     args = parser.parse_args(argv)
