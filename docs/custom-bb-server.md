@@ -134,3 +134,7 @@ Expect `bb` commands to fail for a few seconds while the server and host daemon 
 - Transfer used: `python3 -m http.server --bind <Mac tailscale ip>` in a bb terminal on the Mac, `curl` on oracle, sha256 compared (da800adc...2ff2c), then the server was closed. The build thread was Claude Code (Opus 5.5, medium) thr_arjqyvd59k on the MacBook.
 - The switch ran as `systemd-run --user --unit=bb-switch-1796781526 scripts/switch-bb-app-version.sh 0.51.0-custom-d410f427`; status in `bb-app-switch.status`; unit backup `.service.bak-20261209015846`.
 - Before the next upgrade, compare `bb provider list --all` with the old build, since upstream removes providers (Cursor in 0.51.0).
+
+## Grok Build on oracle (2026-12-09)
+
+0.51.0 has no Cursor provider; `acp-grok` (Grok Build) is its replacement. Installed with the official script from https://x.ai/cli/install.sh: grok 1.0.106 (aarch64) in `~/.grok/`, symlink `~/.local/bin/grok` (already in the bb unit's PATH; no unit edit or restart). Sign in with `grok login --device-code`. The Wispr Flow automation needs `grok mcp login wispr-flow` separately, since Grok does not reuse Cursor's MCP token. Do not run `cursor-agent update --channel grok`: it would replace the cursor-agent and agent binaries. Old Wispr settings (acp-cursor, grok-4.7, high) and the restore command are in /workspace/bb-setup/RUNBOOK.md on the CTO box.
