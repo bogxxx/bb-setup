@@ -1571,6 +1571,82 @@ export function foldGrokIntoCursor(report: Report): void {
   }
 }
 
+/** The whole name Gravity or Antigravity. An email is a real login, and the bare local part is not compared. */
+function isAntigravityFallback(account: TeamAccount): boolean {
+  const name = account.name.trim();
+  if (isEmailName(name)) return false;
+  const lower = name.toLowerCase();
+  return lower === "gravity" || lower === "antigravity";
+}
+
+/** Both plans are set and differ. Null never blocks; surrounding space and case do not count. */
+function plansConflict(real: string | null, fallback: string | null): boolean {
+  if (real === null || fallback === null) return false;
+  return real.trim().toLowerCase() !== fallback.trim().toLowerCase();
+}
+
+function hasWindows(quota: Quota | null): quota is Quota {
+  return quota !== null && quota.windows.length > 0;
+}
+
+/** Parsed observed_at, or earlier than every parseable time when the timestamp cannot be parsed. */
+function observedAtMs(quota: Quota): number {
+  const parsed = Date.parse(quota.observed_at);
+  return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+}
+
+/** The fallback reading is later, or the times match and only the fallback is fresh. A tie keeps the real quota. */
+function fallbackQuotaWins(real: Quota, fallback: Quota): boolean {
+  const realAt = observedAtMs(real);
+  const fallbackAt = observedAtMs(fallback);
+  if (fallbackAt !== realAt) return fallbackAt > realAt;
+  return fallback.stale === false && real.stale === true;
+}
+
+function foldFallbackQuota(login: TeamAccount, fallback: TeamAccount): void {
+  const incoming = fallback.quota;
+  if (!hasWindows(incoming)) return;
+  const current = login.quota;
+  if (!hasWindows(current)) {
+    const adopted = { ...incoming, device: null };
+    login.quota = adopted;
+    login.state = stateOfWindows(adopted.windows, login.state);
+    return;
+  }
+  const device = current.device;
+  const incomingWins = fallbackQuotaWins(current, incoming);
+  const winner = incomingWins ? incoming : current;
+  const other = incomingWins ? current : incoming;
+  const merged = unionQuota(winner, other, Date.now());
+  merged.device = device;
+  login.quota = merged;
+  login.state = stateOfWindows(merged.windows, login.state);
+}
+
+/**
+ * A card named Gravity or Antigravity is the unsigned name of the one Antigravity login. When the group
+ * has exactly one real login, the card's devices join it and the later quota wins a shared window.
+ * The page is rebuilt from raw readings, and a new machine must not create a second card of the one Google AI Pro account.
+ * Percent drift is not a reason to keep both cards. A null plan does not block the fold; two different
+ * plans do. With no real login, or with more than one, the fallback cards stay.
+ */
+export function foldAntigravityFallbacks(report: Report): void {
+  for (const group of report.team.providers) {
+    if (group.provider !== "antigravity") continue;
+    const fallbacks = group.accounts.filter(isAntigravityFallback);
+    const reals = group.accounts.filter((account) => !isAntigravityFallback(account));
+    if (reals.length !== 1) continue;
+    const login = reals[0]!;
+    for (const fallback of fallbacks) {
+      if (plansConflict(login.plan, fallback.plan)) continue;
+      for (const device of fallback.devices) login.devices = withDevice(login.devices, device);
+      foldFallbackQuota(login, fallback);
+      group.accounts = group.accounts.filter((account) => account !== fallback);
+    }
+  }
+  report.team.providers = report.team.providers.filter((group) => group.accounts.length > 0);
+}
+
 function asLogin(provider: string, account: TeamAccount): HostLogin {
   return {
     provider,

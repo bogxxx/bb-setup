@@ -83,3 +83,6 @@ html[data-superhuman-hints] kbd[aria-hidden="true"].pointer-events-none,
 [data-superhuman-key] + kbd[aria-hidden="true"].pointer-events-none {
   display: none !important;
 }
+[data-sidebar-rename-row] kbd[aria-hidden="true"].pointer-events-none {
+  display: none !important;
+}

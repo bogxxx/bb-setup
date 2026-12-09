@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Add a long-context picker entry for every Grok Build model that offers one.
+"""Label every reported Grok Build context window in the bb model picker.
 
 Grok Build (bb provider acp-grok, Cursor's unified build) reports each model's context
-windows in its ACP catalog (_meta.contextWindows), but bb shows only the standard one.
-Grok Build accepts the window in the model id as <model>[context=<size>] and confirms it
-with context_window_selection. This script asks the local `grok agent stdio` for its
-catalog (no prompt, nothing billed) and writes one bb customModels entry per model with a
-larger window, for example "Claude Opus 5.5 (1M)" -> claude-opus-5-5[context=1m], into the
-bb server's config.json. Earlier acp-grok [context=...] entries are replaced, all other
-keys and entries are kept, a timestamped backup is written, and `bb-app config refresh`
-reloads the config without a restart.
+windows in its ACP catalog (_meta.contextWindows, or totalContextTokens when that list
+is empty). bb shows the standard window with no size. Grok Build accepts a window in
+the model id as <model>[context=<size>] and confirms it with context_window_selection.
+This script asks the local `grok agent stdio` for its catalog (no prompt, nothing billed)
+and writes one bb customModels entry per reported window. The bare model id is the
+standard window, for example "Grok 4.7 (256K)" -> grok-4.7 and "Claude Opus 5.5 (300K)"
+-> claude-opus-5-5. Each other window is its own id, for example
+grok-4.7[context=500k] -> "Grok 4.7 (500K)" and claude-opus-5-5[context=1m] ->
+"Claude Opus 5.5 (1M)". A model with only totalContextTokens gets the one bare row.
+On write, earlier acp-grok entries whose model contains [context= are replaced, and so
+are earlier acp-grok entries for the ids this run writes. Every other customModels
+entry is kept. A timestamped backup is written, and `bb-app config refresh` reloads
+the config without a restart.
 
 Run it on the machine that runs the bb server, after Grok Build is signed in, and again
 when Cursor adds models:
@@ -73,21 +78,75 @@ def size_label(tokens: int) -> str:
     return f"{round(tokens / 1000)}k"
 
 
+def positive_int(value) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    number = int(value)
+    return number if number > 0 else None
+
+
+def reported_windows(meta: dict) -> list[int]:
+    raw = meta.get("contextWindows")
+    if not isinstance(raw, (list, tuple)) or len(raw) == 0:
+        return []
+    return sorted({number for number in (positive_int(window) for window in raw) if number is not None})
+
+
 def long_context_entries(models: list) -> list:
     entries = []
     for model in models:
-        meta = model.get("_meta") or {}
-        windows = sorted({int(w) for w in meta.get("contextWindows") or [] if isinstance(w, (int, float)) and w > 0})
-        standard = meta.get("totalContextTokens")
-        if len(windows) < 2 or (standard and windows[-1] <= standard):
+        if not isinstance(model, dict):
             continue
-        label = size_label(windows[-1])
-        entries.append({
-            "providerId": PROVIDER,
-            "model": f"{model['modelId']}[context={label}]",
-            "displayName": f"{model.get('name') or model['modelId']} ({label.upper()})",
-        })
+        model_id = model.get("modelId")
+        if not isinstance(model_id, str) or not model_id:
+            continue
+        meta = model.get("_meta") or {}
+        if not isinstance(meta, dict):
+            meta = {}
+        windows = reported_windows(meta)
+        total = positive_int(meta.get("totalContextTokens"))
+        if windows:
+            standard = total if total is not None else windows[0]
+        elif total is not None:
+            standard = total
+        else:
+            continue
+        name = model.get("name") if isinstance(model.get("name"), str) and model.get("name") else model_id
+        entries.append(_entry(model_id, name, standard))
+        for size in windows:
+            if size == standard:
+                continue
+            label = size_label(size)
+            entries.append({
+                "providerId": PROVIDER,
+                "model": f"{model_id}[context={label}]",
+                "displayName": f"{name} ({label.upper()})",
+            })
     return entries
+
+
+def _entry(model_id: str, name: str, tokens: int) -> dict:
+    label = size_label(tokens)
+    return {
+        "providerId": PROVIDER,
+        "model": model_id,
+        "displayName": f"{name} ({label.upper()})",
+    }
+
+
+def merge_custom_models(existing: list, entries: list) -> list:
+    """Drop acp-grok rows this run replaces. Keep every other customModels entry."""
+    new_ids = {entry.get("model") for entry in entries}
+    kept = []
+    for item in existing or []:
+        if isinstance(item, dict) and item.get("providerId") == PROVIDER and (
+            "[context=" in str(item.get("model", "")) or item.get("model") in new_ids
+        ):
+            continue
+        kept.append(item)
+    return kept + list(entries)
 
 
 def find_bb_app(data_dir: str) -> str | None:
@@ -122,7 +181,7 @@ def main() -> int:
 
     entries = long_context_entries(probe_catalog(args.grok))
     if not entries:
-        print("Grok Build lists no model with a larger context window (is it signed in with cursor.com?). Nothing changed.", file=sys.stderr)
+        print("Grok Build listed no model with a context size (is it signed in with cursor.com?). Nothing changed.", file=sys.stderr)
         return 1
     if args.dry_run:
         print(json.dumps(entries, indent=2))
@@ -136,16 +195,16 @@ def main() -> int:
         backup = f"{path}.bak-grokctx-{time.strftime('%Y%m%d-%H%M%S')}"
         shutil.copy2(path, backup)
         os.chmod(backup, 0o600)
-    kept = [e for e in config.get("customModels") or []
-            if not (e.get("providerId") == PROVIDER and "[context=" in str(e.get("model", "")))]
-    config["customModels"] = kept + entries
+    existing = config.get("customModels") or []
+    config["customModels"] = merge_custom_models(existing, entries)
+    kept_count = len(config["customModels"]) - len(entries)
     fd, tmp = tempfile.mkstemp(dir=args.data_dir, prefix=".config.json.")
     with os.fdopen(fd, "w") as fh:
         json.dump(config, fh, indent=2)
         fh.write("\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
-    print(f"Wrote {len(entries)} acp-grok long-context entries to {path} ({len(kept)} other customModels kept).")
+    print(f"Wrote {len(entries)} acp-grok context entries to {path} ({kept_count} other customModels kept).")
 
     if args.no_refresh:
         return 0

@@ -6,6 +6,7 @@ import { QuestionForm } from "./components/ui/question-form";
 import type { Question } from "./components/ui/question-form-state";
 import type { Role, rpcContract } from "./server";
 import "./composer-footer.css";
+import { AGENT_CONTEXT_ROWS, formatContextTokens } from "./lib/agent-context";
 import { cycleRole, isRoleShortcut } from "./lib/role-shortcut";
 
 // The rendererId bb roles ask passes to bb.ui.requestInput (ASK_RENDERER_ID in lib/ask.ts).
@@ -122,7 +123,7 @@ function directSlot(parent: Element): HTMLElement | null {
 function makeSlot(): HTMLDivElement {
   const host = document.createElement("div");
   host.setAttribute("data-role-picker-slot", "");
-  host.className = "flex shrink-0 items-center";
+  host.className = "flex shrink-0 items-center gap-1.5";
   return host;
 }
 
@@ -201,10 +202,34 @@ function useRoleSlot() {
   return { anchorRef, slot };
 }
 
+function AgentContext() {
+  return (
+    <details data-agent-context="" className="relative text-xs text-muted-foreground">
+      <summary className="flex h-6 cursor-pointer items-center whitespace-nowrap rounded-md border border-border bg-background px-1.5 text-xs text-foreground">
+        Agent context
+      </summary>
+      <ul className="absolute bottom-full right-0 z-50 mb-1 max-h-64 w-80 max-w-[80vw] overflow-auto rounded-md border border-border bg-background p-2 text-left shadow-md">
+        {AGENT_CONTEXT_ROWS.map((row) => (
+          <li key={row.id} className="border-b border-border py-1 last:border-b-0" data-agent-context-row={row.id}>
+            <span className="text-foreground">{row.label}</span>
+            <span className="block break-all">{row.model}</span>
+            <span>{formatContextTokens(row.tokens)}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function ComposerRole() {
   const composer = useComposer();
   const { anchorRef, slot } = useRoleSlot();
-  const control = <RoleSelect threadId={threadIdOf(composer.scope)} />;
+  const control = (
+    <>
+      <RoleSelect threadId={threadIdOf(composer.scope)} />
+      <AgentContext />
+    </>
+  );
   return (
     <>
       <span ref={anchorRef} data-role-picker-anchor="" className="sr-only" />

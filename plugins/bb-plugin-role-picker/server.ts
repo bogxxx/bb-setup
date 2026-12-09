@@ -154,9 +154,11 @@ const COPILOT_PROVIDERS = new Set(["acp-github-copilot-cli", "acp-github-copilot
 // Grok Build. bb 0.51.0 removed acp-cursor and made this its replacement; the cantrip agents run here.
 export const GROK_PROVIDER = "acp-grok";
 
-// Grok 4.7 at its largest context window (256k standard, 500k long). Grok Build reads a setting in the
-// model id as model[setting=value]; context picks the window, and the agent confirms it with
-// context_window_selection. Spawns always take the largest window, as Copilot spawns take 1M.
+// Grok 4.7 for the Grok spawn specs that name this constant: explore, contribute, and the Grok
+// plan and review fallbacks. The id is grok-4.7[context=500k] (500000 tokens). Grok Build reads a
+// setting in the model id as model[setting=value]; context picks the window, and the agent confirms
+// it with context_window_selection. Pins with no context= use the standard window. This id is not
+// applied to Claude, Copilot, Antigravity, or the in-process Cursor pins.
 export const GROK_MODEL = "grok-4.7[context=500k]";
 
 // The second Gemini on Antigravity, the third reviewer for a Claude worker. It must differ from
@@ -165,7 +167,7 @@ export const GROK_MODEL = "grok-4.7[context=500k]";
 export const ANTIGRAVITY_GEMINI_FALLBACK = "gemini-3.8-flash";
 
 // Reviewers by id. Fallback order is per worker provider in REVIEW_ORDER.
-const REVIEWERS: Record<string, SpawnSpec> = {
+export const REVIEWERS: Record<string, SpawnSpec> = {
   gemini: { providerId: "acp-antigravity", model: "gemini-4-neon", reasoningLevel: "medium" },
   "copilot-opus": { providerId: "acp-github-copilot-cli", model: "claude-opus-5.5-medium", reasoningLevel: "medium", sessionOptions: { agent: "reviewer" } },
   "copilot-sol": { providerId: "acp-github-copilot-cli", model: "gpt-6.1-sol-medium", reasoningLevel: "medium", sessionOptions: { agent: "reviewer" } },

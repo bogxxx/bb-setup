@@ -217,19 +217,6 @@ function hints(pills: Map<HTMLElement, string>) {
     "[aria-keyshortcuts]",
   ))
     add(element, parse(element.getAttribute("aria-keyshortcuts")!));
-  // BB labels the rows itself while its own hints show, and split panes take
-  // the numbers. Like BB, count only the rows on show: a collapsed group keeps
-  // its rows in the DOM.
-  const rows = [...document.querySelectorAll<HTMLElement>(ROW)].filter(
-    (row) =>
-      !row.closest('[data-sidebar-overflow="true"]') &&
-      row.checkVisibility?.({ visibilityProperty: true }) !== false,
-  );
-  if (rows.some((row) => row.hasAttribute("aria-keyshortcuts"))) return;
-  if (document.querySelectorAll("[data-split-pane-id]").length > 1) return;
-  rows
-    .slice(0, 9)
-    .forEach((row, i) => add(row, [binding(`thread.jump.${i + 1}`)]));
 }
 
 /** Marks the controls that get a pill; app.css draws it. */

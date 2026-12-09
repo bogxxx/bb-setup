@@ -259,7 +259,7 @@ it("uses the shortcut BB saved for this platform", () => {
   expect(receive.mock.calls[0]![0].key).toBe("g");
 });
 
-it("numbers only the sidebar rows on show, as BB does", () => {
+it("does not number sidebar rows while a modifier is held", () => {
   vi.useFakeTimers();
   const jump = (n: number) => ({
     command: `thread.jump.${n}`, desktopOnly: false, when: { all: [], none: [] },
@@ -272,14 +272,14 @@ it("numbers only the sidebar rows on show, as BB does", () => {
     <div data-sidebar-rename-row><a data-sidebar-thread-shortcut-target>First</a><span></span></div>
     <div data-sidebar-rename-row><a data-sidebar-thread-shortcut-target>Second</a><span></span></div>`;
   document.body.append(nav);
-  // jsdom has no layout; a browser answers this from the rendered box.
-  nav.querySelector("a")!.checkVisibility = () => false;
   window.dispatchEvent(new KeyboardEvent("keyup", { key: "c", ctrlKey: true }));
   vi.advanceTimersByTime(HOLD_MS);
-  expect(pills().filter(([text]) => text !== "Switch model")).toEqual([
-    ["First", "1"],
-    ["Second", "2"],
-  ]);
+  for (const row of nav.querySelectorAll(
+    "[data-sidebar-thread-shortcut-target], [data-sidebar-rename-row]",
+  )) {
+    expect(row.getAttribute("data-superhuman-key")).not.toBe("1");
+    expect(row.getAttribute("data-superhuman-key")).not.toBe("2");
+  }
   nav.remove();
   vi.useRealTimers();
 });

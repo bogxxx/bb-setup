@@ -23,6 +23,14 @@
   row-gap: 2px;
 }
 
+[data-role-picker-slot] {
+  overflow: visible;
+}
+
+[data-agent-context] > ul {
+  z-index: 50;
+}
+
 [data-follow-up-composer-footer] [data-option-display][title^="Project:"] {
   max-width: min(28rem, 70vw) !important;
 }
@@ -55,8 +63,9 @@
   }
 
   [data-promptbox-action-row]:has(> [data-promptbox-expanded-only] > [data-role-picker-slot]) [data-role-picker-slot] {
-    flex: 0 1 6.5rem;
+    flex: 0 1 auto;
     min-width: 0;
+    max-width: 100%;
   }
 
   [data-promptbox-action-row]:has(> [data-promptbox-expanded-only] > [data-role-picker-slot]) [data-role-picker-slot] > label > span:first-child {
@@ -149,6 +158,11 @@
     flex-wrap: nowrap;
     gap: 4px;
     margin-left: auto;
+  }
+
+  [data-follow-up-composer-footer] > :last-child:has([data-agent-context]) {
+    flex-wrap: wrap;
+    row-gap: 2px;
   }
 
   [data-follow-up-composer-footer] > :last-child > * {
