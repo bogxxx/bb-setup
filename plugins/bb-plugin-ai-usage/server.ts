@@ -402,7 +402,7 @@ export default async function plugin(bb: BbPluginApi) {
     foldGrokIntoCursor(next);
     const now = Date.now();
     try {
-      fillMatrixFromBurn(next, bb.server.experimental_dataDir, now, list.hosts.map((h) => ({ id: h.id, name: h.name })));
+      await fillMatrixFromBurn(next, bb.server.experimental_dataDir, now, list.hosts.map((h) => ({ id: h.id, name: h.name })));
     } catch (error) {
       bb.log.warn(`burn tokens failed: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -427,7 +427,7 @@ export default async function plugin(bb: BbPluginApi) {
           if (events !== null) {
             const covered = coveredCursorPeriods(events.oldest, events.complete, now);
             if (covered.length > 0) {
-              const joined = cursorUsageByHost(bb.server.experimental_dataDir, events.byConversation);
+              const joined = await cursorUsageByHost(bb.server.experimental_dataDir, events.byConversation);
               split = events.complete ? joined : { ...joined, covered: new Set(covered) };
               // A scan that stopped before the 90d start is not stored. The next live read tries again.
               if (events.complete) {

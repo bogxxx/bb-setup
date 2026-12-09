@@ -68,12 +68,12 @@ describe("burn fill", () => {
   const predator = { id: "host_predator", name: "predator" };
   const cpc = { id: "host_cpc", name: "CPC" };
 
-  test("matches a row to its machine by name when the id differs, then fills its cell", () => {
+  test("matches a row to its machine by name when the id differs, then fills its cell", async () => {
     const dir = dataFolder([[predator.id, predator.name]], [["t1", "claude-code", predator.id]], [["t1", 500_000_000]]);
     try {
       const report = fresh();
       machineInMatrix(report, predator.name, "leo", "stale-id");
-      fillMatrixFromBurn(report, dir, NOW, [predator]);
+      await fillMatrixFromBurn(report, dir, NOW, [predator]);
       const row = report.team.matrix.rows.find((r) => r.device.endsWith("@predator"))!;
       expect(row.device_id).toBe(predator.id);
       expect(row.cells[columnOf(report, "claude")]!.usage["7d"]).toBe(500_000_000);
@@ -83,7 +83,7 @@ describe("burn fill", () => {
     }
   });
 
-  test("adds a row for a machine with burn that has no row, offline or not in the host list", () => {
+  test("adds a row for a machine with burn that has no row, offline or not in the host list", async () => {
     const dir = dataFolder(
       [[predator.id, predator.name], [cpc.id, cpc.name]],
       [["t1", "claude-code", predator.id], ["t2", "acp-github-copilot-cli", cpc.id]],
@@ -92,7 +92,7 @@ describe("burn fill", () => {
     try {
       const report = fresh();
       // Only predator is in the list the caller passes; CPC is found in bb.db and has no row yet.
-      fillMatrixFromBurn(report, dir, NOW, [predator]);
+      await fillMatrixFromBurn(report, dir, NOW, [predator]);
       const cpcRow = report.team.matrix.rows.find((r) => r.device_id === cpc.id);
       expect(cpcRow).toBeDefined();
       expect(cpcRow!.cells[columnOf(report, "copilot")]!.usage["7d"]).toBe(104_000_000);
@@ -101,7 +101,7 @@ describe("burn fill", () => {
     }
   });
 
-  test("a counted cursor row fills the matrix and a pending row does not", () => {
+  test("a counted cursor row fills the matrix and a pending row does not", async () => {
     const dir = dataFolder(
       [[predator.id, predator.name]],
       [
@@ -121,7 +121,7 @@ describe("burn fill", () => {
     try {
       const report = fresh();
       machineInMatrix(report, predator.name, "leo", predator.id);
-      fillMatrixFromBurn(report, dir, NOW, [predator]);
+      await fillMatrixFromBurn(report, dir, NOW, [predator]);
       const row = report.team.matrix.rows.find((r) => r.device_id === predator.id)!;
       expect(row.cells[columnOf(report, "cursor")]!.usage["7d"]).toBe(150);
       expect(row.cells[columnOf(report, "cursor")]!.usage["7d"]).not.toBe(9_000_000);
@@ -130,7 +130,7 @@ describe("burn fill", () => {
     }
   });
 
-  test("a Cursor thread with billed calls counts only their tokens, not its stored-text estimate", () => {
+  test("a Cursor thread with billed calls counts only their tokens, not its stored-text estimate", async () => {
     const dir = dataFolder(
       [[predator.id, predator.name]],
       [["t1", "acp-cursor", predator.id]],
@@ -146,7 +146,7 @@ describe("burn fill", () => {
     try {
       const report = fresh();
       machineInMatrix(report, predator.name, "leo", predator.id);
-      fillMatrixFromBurn(report, dir, NOW, [predator]);
+      await fillMatrixFromBurn(report, dir, NOW, [predator]);
       const row = report.team.matrix.rows.find((r) => r.device_id === predator.id)!;
       expect(row.cells[columnOf(report, "cursor")]!.usage["7d"]).toBe(1500);
     } finally {
@@ -154,7 +154,7 @@ describe("burn fill", () => {
     }
   });
 
-  test("copilot seats from different accounts sum into one column", () => {
+  test("copilot seats from different accounts sum into one column", async () => {
     const dir = dataFolder(
       [[predator.id, predator.name]],
       [
@@ -169,7 +169,7 @@ describe("burn fill", () => {
     try {
       const report = fresh();
       machineInMatrix(report, predator.name, "leo", predator.id);
-      fillMatrixFromBurn(report, dir, NOW, [predator]);
+      await fillMatrixFromBurn(report, dir, NOW, [predator]);
       const copilot = report.team.matrix.columns.filter((c) => c.provider === "copilot");
       expect(copilot).toHaveLength(1);
       expect(report.team.matrix.rows[0]!.cells[columnOf(report, "copilot")]!.usage["7d"]).toBe(805_000);
@@ -178,7 +178,7 @@ describe("burn fill", () => {
     }
   });
 
-  test("a counted gemini or antigravity row fills that column", () => {
+  test("a counted gemini or antigravity row fills that column", async () => {
     const dir = dataFolder(
       [[predator.id, predator.name]],
       [
@@ -194,7 +194,7 @@ describe("burn fill", () => {
     try {
       const report = fresh();
       machineInMatrix(report, predator.name, "leo", predator.id);
-      fillMatrixFromBurn(report, dir, NOW, [predator]);
+      await fillMatrixFromBurn(report, dir, NOW, [predator]);
       const row = report.team.matrix.rows[0]!;
       expect(row.cells[columnOf(report, "gemini")]!.usage["7d"]).toBe(100);
       expect(row.cells[columnOf(report, "antigravity")]!.usage["7d"]).toBe(20);
@@ -203,14 +203,14 @@ describe("burn fill", () => {
     }
   });
 
-  test("running it twice gives the same report", () => {
+  test("running it twice gives the same report", async () => {
     const dir = dataFolder([[predator.id, predator.name]], [["t1", "claude-code", predator.id]], [["t1", 42_000_000]]);
     try {
       const report = fresh();
       machineInMatrix(report, predator.name, "leo", "stale-id");
-      fillMatrixFromBurn(report, dir, NOW, [predator]);
+      await fillMatrixFromBurn(report, dir, NOW, [predator]);
       const once = JSON.stringify(report);
-      fillMatrixFromBurn(report, dir, NOW, [predator]);
+      await fillMatrixFromBurn(report, dir, NOW, [predator]);
       expect(JSON.stringify(report)).toBe(once);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -219,7 +219,7 @@ describe("burn fill", () => {
 });
 
 describe("cursor conversations by host", () => {
-  test("acp-cursor identities join to their host, including a host that is not connected", () => {
+  test("acp-cursor identities join to their host, including a host that is not connected", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "ai-usage-cursor-host-"));
     const bb = new DatabaseSync(path.join(dir, "bb.db"));
     bb.exec(`
@@ -247,7 +247,7 @@ describe("cursor conversations by host", () => {
     bb.close();
     const usage = (n: number): Usage => ({ today: n, "7d": n + 1, "30d": n + 2, "90d": n + 3 });
     try {
-      const { byHost, hostNames } = cursorUsageByHost(dir, {
+      const { byHost, hostNames } = await cursorUsageByHost(dir, {
         "conv-pred-a": usage(10),
         "conv-pred-b": usage(1),
         "conv-mac": usage(7),
@@ -267,7 +267,7 @@ describe("cursor conversations by host", () => {
 });
 
 describe("two machines with one host name", () => {
-  test("a destroyed MacBook does not take the live MacBook row", () => {
+  test("a destroyed MacBook does not take the live MacBook row", async () => {
     const live = "host_uag4zaytft";
     const destroyed = "host_dbbvr4jxx9";
     const dir = dataFolder(
@@ -287,7 +287,7 @@ describe("two machines with one host name", () => {
     try {
       const report = fresh();
       machineInMatrix(report, "MacBook", "bohdan", live);
-      fillMatrixFromBurn(report, dir, NOW, [
+      await fillMatrixFromBurn(report, dir, NOW, [
         { id: live, name: "MacBook" },
         { id: destroyed, name: "MacBook" },
       ]);

@@ -1,14 +1,10 @@
 // The Devices × subscriptions cells that Burn has already counted.
 // ai-usage's weighted burn is a different number; it is not added on top.
 // acp-cursor rows fill the Cursor column. Composer windows are added on top.
-import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import path from "node:path";
+import { queryDb, rowsOf } from "./db-query.js";
 import type { MatrixCell, Report, Usage } from "./report.js";
 import { machineInMatrix } from "./local-providers.js";
-
-const require = createRequire(import.meta.url);
 
 /**
  * Burn's thread provider, then the matrix column it belongs in.
@@ -32,31 +28,22 @@ const COLUMN_OF: Record<string, string> = {
 
 const DAY_MS = 86_400_000;
 
-interface Sql {
-  all(sql: string, ...params: string[]): Record<string, unknown>[];
-  close(): void;
-}
+/** Token counts do not need to be live: bb.db and Burn's data.db are read at most once in this long. */
+export const DB_READ_TTL_MS = 5 * 60_000;
 
-/**
- * Opens a database the bb server itself holds open (bb.db, plugin data.db) with immutable=1:
- * no locks, no -wal, no -shm. node:sqlite is a second SQLite copy inside the server process, so
- * its POSIX locks cannot see better-sqlite3's. A normal open (read-only included) then believes it
- * is the only connection, resets the -shm file the server has memory-mapped, and the server dies
- * with SIGBUS (oracle crash loop, 2026-12-09). Rows still in the WAL are not seen; usage totals
- * can lag until bb checkpoints, which is fine here.
- */
-function openDb(file: string): Sql | null {
-  if (!existsSync(file)) return null;
-  const { DatabaseSync } = require("node:sqlite") as {
-    DatabaseSync: new (file: URL, opts: { readOnly: boolean }) => {
-      prepare(sql: string): { all(...params: string[]): Record<string, unknown>[] };
-      close(): void;
-    };
-  };
-  const url = pathToFileURL(file);
-  url.searchParams.set("immutable", "1");
-  const db = new DatabaseSync(url, { readOnly: true });
-  return { all: (sql, ...params) => db.prepare(sql).all(...params), close: () => db.close() };
+const reads = new Map<string, { at: number; value: Promise<unknown> }>();
+
+/** The last read under `key` while it is younger than DB_READ_TTL_MS; a failed read is not kept. */
+function cachedRead<T>(key: string, read: () => Promise<T>): Promise<T> {
+  const now = Date.now();
+  const hit = reads.get(key);
+  if (hit !== undefined && now - hit.at < DB_READ_TTL_MS) return hit.value as Promise<T>;
+  const value = read();
+  reads.set(key, { at: now, value });
+  value.catch(() => {
+    if (reads.get(key)?.value === value) reads.delete(key);
+  });
+  return value;
 }
 
 function num(v: unknown): number {
@@ -152,48 +139,7 @@ function asDays(value: unknown): { day?: unknown; tokens?: Record<string, unknow
   return Array.isArray(value) ? (value as { day?: unknown; tokens?: Record<string, unknown> }[]) : [];
 }
 
-function readTotals(dataDir: string, now: number): Map<string, Usage> {
-  const totals = new Map<string, Usage>();
-  const bb = openDb(path.join(dataDir, "bb.db"));
-  if (bb === null) return totals;
-  const burn = openDb(path.join(dataDir, "plugins", "burn", "data.db"));
-  try {
-    const today = new Date(now).toISOString().slice(0, 10);
-    const start = (days: number) => new Date(Date.parse(`${today}T00:00:00Z`) - (days - 1) * DAY_MS).toISOString().slice(0, 10);
-    const starts = { "7d": start(7), "30d": start(30), "90d": start(90) };
-    const hosts = new Map<string, { hostId: string; providerId: string }>();
-    for (const row of bb.all(
-      `SELECT t.id AS thread_id, t.provider_id AS provider_id, h.id AS host_id
-       FROM threads t
-       JOIN environments e ON e.id = t.environment_id
-       JOIN hosts h ON h.id = e.host_id`,
-    )) {
-      hosts.set(String(row.thread_id), { hostId: String(row.host_id), providerId: String(row.provider_id) });
-    }
-    const logged = new Set<string>();
-    for (const row of bb.all(
-      `SELECT substr(key, 5) AS thread_id, json_extract(value, '$.report.utcDays') AS days
-       FROM plugin_kv WHERE plugin_id = ? AND key LIKE 'log:%'`,
-      "burn",
-    )) {
-      const threadId = String(row.thread_id);
-      logged.add(threadId);
-      const joined = hosts.get(threadId);
-      const usage = joined === undefined ? null : bucket(totals, joined.hostId, joined.providerId);
-      if (usage === null) continue;
-      for (const day of asDays(row.days)) {
-        if (typeof day.day !== "string") continue;
-        const tokens = day.tokens;
-        addDay(usage, day.day, today, starts, five(tokens?.input, tokens?.output, tokens?.cacheRead, tokens?.cacheWrite, tokens?.reasoning));
-      }
-    }
-    if (burn === null) return totals;
-    // A Cursor thread Burn has billed counts its billed calls only: its stored-text counts are estimates of those calls.
-    const billed = new Set(
-      burn.all(`SELECT DISTINCT thread_id FROM usage_records WHERE json_extract(record, '$.kind') = 'billed'`).map((row) => String(row.thread_id)),
-    );
-    for (const row of burn.all(
-      `SELECT thread_id,
+const RECORDS_SQL = `SELECT thread_id,
               json_extract(record, '$.kind') AS kind,
               json_extract(record, '$.at') AS at,
               CASE WHEN json_extract(record, '$.kind') = 'counted'
@@ -214,22 +160,67 @@ function readTotals(dataDir: string, now: number): Map<string, Usage> {
        FROM usage_records
        WHERE json_extract(record, '$.kind') IN ('tokens', 'billed')
           OR (json_extract(record, '$.kind') = 'counted'
-              AND IFNULL(json_extract(record, '$.pending'), 0) NOT IN (1, 'true', '1'))`,
-    )) {
-      const threadId = String(row.thread_id);
-      if (logged.has(threadId)) continue;
-      if (row.kind === "counted" && billed.has(threadId)) continue;
-      const joined = hosts.get(threadId);
-      const usage = joined === undefined ? null : bucket(totals, joined.hostId, joined.providerId);
-      const day = utcDay(row.at);
-      if (usage === null || day === null) continue;
-      addDay(usage, day, today, starts, five(row.input, row.output, row.cache_read, row.cache_write, row.reasoning));
-    }
-    return totals;
-  } finally {
-    burn?.close();
-    bb.close();
+              AND IFNULL(json_extract(record, '$.pending'), 0) NOT IN (1, 'true', '1'))`;
+
+function readTotals(dataDir: string, now: number): Promise<Map<string, Usage>> {
+  // Keyed by the UTC day too, so the windows move at midnight.
+  return cachedRead(`totals\0${dataDir}\0${new Date(now).toISOString().slice(0, 10)}`, () => readTotalsNow(dataDir, now));
+}
+
+async function readTotalsNow(dataDir: string, now: number): Promise<Map<string, Usage>> {
+  const totals = new Map<string, Usage>();
+  const bb = await queryDb(path.join(dataDir, "bb.db"), [
+    {
+      sql: `SELECT t.id AS thread_id, t.provider_id AS provider_id, h.id AS host_id
+       FROM threads t
+       JOIN environments e ON e.id = t.environment_id
+       JOIN hosts h ON h.id = e.host_id`,
+    },
+    {
+      sql: `SELECT substr(key, 5) AS thread_id, json_extract(value, '$.report.utcDays') AS days
+       FROM plugin_kv WHERE plugin_id = ? AND key LIKE 'log:%'`,
+      params: ["burn"],
+    },
+  ]);
+  if (bb === null) return totals;
+  const burn = await queryDb(path.join(dataDir, "plugins", "burn", "data.db"), [
+    // A Cursor thread Burn has billed counts its billed calls only: its stored-text counts are estimates of those calls.
+    { sql: `SELECT DISTINCT thread_id FROM usage_records WHERE json_extract(record, '$.kind') = 'billed'` },
+    { sql: RECORDS_SQL },
+  ]);
+  const today = new Date(now).toISOString().slice(0, 10);
+  const start = (days: number) => new Date(Date.parse(`${today}T00:00:00Z`) - (days - 1) * DAY_MS).toISOString().slice(0, 10);
+  const starts = { "7d": start(7), "30d": start(30), "90d": start(90) };
+  const hosts = new Map<string, { hostId: string; providerId: string }>();
+  for (const row of rowsOf(bb[0])) {
+    hosts.set(String(row.thread_id), { hostId: String(row.host_id), providerId: String(row.provider_id) });
   }
+  const logged = new Set<string>();
+  for (const row of rowsOf(bb[1])) {
+    const threadId = String(row.thread_id);
+    logged.add(threadId);
+    const joined = hosts.get(threadId);
+    const usage = joined === undefined ? null : bucket(totals, joined.hostId, joined.providerId);
+    if (usage === null) continue;
+    for (const day of asDays(row.days)) {
+      if (typeof day.day !== "string") continue;
+      const tokens = day.tokens;
+      addDay(usage, day.day, today, starts, five(tokens?.input, tokens?.output, tokens?.cacheRead, tokens?.cacheWrite, tokens?.reasoning));
+    }
+  }
+  if (burn === null) return totals;
+  const billed = new Set(rowsOf(burn[0]).map((row) => String(row.thread_id)));
+  for (const row of rowsOf(burn[1])) {
+    const threadId = String(row.thread_id);
+    if (logged.has(threadId)) continue;
+    if (row.kind === "counted" && billed.has(threadId)) continue;
+    const joined = hosts.get(threadId);
+    const usage = joined === undefined ? null : bucket(totals, joined.hostId, joined.providerId);
+    const day = utcDay(row.at);
+    if (usage === null || day === null) continue;
+    addDay(usage, day, today, starts, five(row.input, row.output, row.cache_read, row.cache_write, row.reasoning));
+  }
+  return totals;
 }
 
 function blankCell(): MatrixCell {
@@ -281,63 +272,61 @@ export interface HostName {
  * `sand-subagent-*` ids and ids with no identity are left out of every cell.
  * A matched host is returned even when it is offline or destroyed.
  */
-export function cursorUsageByHost(dataDir: string, byConversation: Readonly<Record<string, Usage>>): { byHost: Map<string, Usage>; hostNames: HostName[] } {
+export async function cursorUsageByHost(
+  dataDir: string,
+  byConversation: Readonly<Record<string, Usage>>,
+): Promise<{ byHost: Map<string, Usage>; hostNames: HostName[] }> {
   const byHost = new Map<string, Usage>();
   const hostNames: HostName[] = [];
-  const bb = openDb(path.join(dataDir, "bb.db"));
-  if (bb === null) return { byHost, hostNames };
-  try {
-    const hostOf = new Map<string, HostName>();
-    for (const row of bb.all(
-      `SELECT DISTINCT e.provider_thread_id AS conversation_id, h.id AS host_id, h.name AS host_name
+  const bb = await cachedRead(`identities\0${dataDir}`, () => queryDb(path.join(dataDir, "bb.db"), [
+    {
+      sql: `SELECT DISTINCT e.provider_thread_id AS conversation_id, h.id AS host_id, h.name AS host_name
        FROM events e
        JOIN threads t ON t.id = e.thread_id
        JOIN environments env ON env.id = t.environment_id
        JOIN hosts h ON h.id = env.host_id
        WHERE e.type = 'thread/identity' AND e.provider_thread_id IS NOT NULL AND e.provider_thread_id != '' AND t.provider_id IN ('acp-cursor', 'acp-grok')`,
-    )) {
-      const conversationId = String(row.conversation_id ?? "");
-      const id = String(row.host_id ?? "");
-      const name = String(row.host_name ?? "");
-      if (conversationId === "" || id === "" || name === "" || hostOf.has(conversationId)) continue;
-      hostOf.set(conversationId, { id, name });
-    }
-    const named = new Map<string, string>();
-    for (const [conversationId, usage] of Object.entries(byConversation)) {
-      if (conversationId.startsWith("sand-subagent-")) continue;
-      const host = hostOf.get(conversationId);
-      if (host === undefined) continue;
-      let total = byHost.get(host.id);
-      if (total === undefined) {
-        total = empty();
-        byHost.set(host.id, total);
-        named.set(host.id, host.name);
-      }
-      total.today += usage.today;
-      total["7d"] += usage["7d"];
-      total["30d"] += usage["30d"];
-      total["90d"] += usage["90d"];
-    }
-    for (const [id, name] of named) hostNames.push({ id, name });
-    return { byHost, hostNames };
-  } finally {
-    bb.close();
+    },
+  ]));
+  if (bb === null) return { byHost, hostNames };
+  const hostOf = new Map<string, HostName>();
+  for (const row of rowsOf(bb[0])) {
+    const conversationId = String(row.conversation_id ?? "");
+    const id = String(row.host_id ?? "");
+    const name = String(row.host_name ?? "");
+    if (conversationId === "" || id === "" || name === "" || hostOf.has(conversationId)) continue;
+    hostOf.set(conversationId, { id, name });
   }
+  const named = new Map<string, string>();
+  for (const [conversationId, usage] of Object.entries(byConversation)) {
+    if (conversationId.startsWith("sand-subagent-")) continue;
+    const host = hostOf.get(conversationId);
+    if (host === undefined) continue;
+    let total = byHost.get(host.id);
+    if (total === undefined) {
+      total = empty();
+      byHost.set(host.id, total);
+      named.set(host.id, host.name);
+    }
+    total.today += usage.today;
+    total["7d"] += usage["7d"];
+    total["30d"] += usage["30d"];
+    total["90d"] += usage["90d"];
+  }
+  for (const [id, name] of named) hostNames.push({ id, name });
+  return { byHost, hostNames };
 }
 
 /** The host names BB keeps in bb.db, for machines the host list does not show. */
-function readHostNames(dataDir: string): HostName[] {
-  const bb = openDb(path.join(dataDir, "bb.db"));
-  if (bb === null) return [];
+async function readHostNames(dataDir: string): Promise<HostName[]> {
   try {
-    return bb
-      .all("SELECT id, name FROM hosts")
+    const bb = await cachedRead(`hosts\0${dataDir}`, () => queryDb(path.join(dataDir, "bb.db"), [{ sql: "SELECT id, name FROM hosts" }]));
+    if (bb === null) return [];
+    return rowsOf(bb[0])
       .map((row) => ({ id: String(row.id ?? ""), name: String(row.name ?? "") }))
       .filter((host) => host.id !== "" && host.name !== "");
   } catch {
     return [];
-  } finally {
-    bb.close();
   }
 }
 
@@ -385,10 +374,10 @@ function addRowsForCounted(report: Report, totals: Map<string, Usage>, names: Ho
  * second run gives the same numbers. `hosts` is every machine BB knows,
  * including ones that are offline.
  */
-export function fillMatrixFromBurn(report: Report, dataDir: string, now: number, hosts: HostName[]): void {
-  const totals = readTotals(dataDir, now);
+export async function fillMatrixFromBurn(report: Report, dataDir: string, now: number, hosts: HostName[]): Promise<void> {
+  const totals = await readTotals(dataDir, now);
   const names = [...hosts];
-  for (const known of readHostNames(dataDir)) {
+  for (const known of await readHostNames(dataDir)) {
     if (!names.some((host) => host.id === known.id)) names.push(known);
   }
   matchRowsByName(report, names);

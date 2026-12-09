@@ -90,7 +90,7 @@
     {
       "id": "wispr-flow",
       "source": "https://github.com/bogxxx/bb-setup.git",
-      "enabled": false,
+      "enabled": true,
       "subdirectory": "plugins/bb-plugin-wispr-flow"
     }
   ],
