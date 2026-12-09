@@ -142,6 +142,8 @@ if [ "$DRY" = 0 ]; then
     for d in "$REPO"/skills/*/; do
       [ -f "${d}SKILL.md" ] && SERVER_LINKS+=("$server_dir/skills/$(basename "$d")|${d%/}")
     done
+    # The server's <data dir>/AGENTS.md is the instructions file its threads load; ~/.bb/AGENTS.md is not.
+    LINKS+=("$server_dir/AGENTS.md|$REPO/bb/AGENTS.md")
   fi
 
   echo "Links:"
