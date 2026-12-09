@@ -14,7 +14,7 @@
     {
       "id": "ai-usage",
       "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-ai-usage",
-      "enabled": true
+      "enabled": false
     },
     {
       "id": "animation",

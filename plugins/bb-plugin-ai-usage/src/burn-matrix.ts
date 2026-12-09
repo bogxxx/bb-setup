@@ -3,6 +3,7 @@
 // acp-cursor rows fill the Cursor column. Composer windows are added on top.
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import path from "node:path";
 import type { MatrixCell, Report, Usage } from "./report.js";
 import { machineInMatrix } from "./local-providers.js";
@@ -34,15 +35,25 @@ interface Sql {
   close(): void;
 }
 
+/**
+ * Opens a database the bb server itself holds open (bb.db, plugin data.db) with immutable=1:
+ * no locks, no -wal, no -shm. node:sqlite is a second SQLite copy inside the server process, so
+ * its POSIX locks cannot see better-sqlite3's. A normal open (read-only included) then believes it
+ * is the only connection, resets the -shm file the server has memory-mapped, and the server dies
+ * with SIGBUS (oracle crash loop, 2026-12-09). Rows still in the WAL are not seen; usage totals
+ * can lag until bb checkpoints, which is fine here.
+ */
 function openDb(file: string): Sql | null {
   if (!existsSync(file)) return null;
   const { DatabaseSync } = require("node:sqlite") as {
-    DatabaseSync: new (file: string, opts: { readOnly: boolean }) => {
+    DatabaseSync: new (file: URL, opts: { readOnly: boolean }) => {
       prepare(sql: string): { all(...params: string[]): Record<string, unknown>[] };
       close(): void;
     };
   };
-  const db = new DatabaseSync(file, { readOnly: true });
+  const url = pathToFileURL(file);
+  url.searchParams.set("immutable", "1");
+  const db = new DatabaseSync(url, { readOnly: true });
   return { all: (sql, ...params) => db.prepare(sql).all(...params), close: () => db.close() };
 }
 
