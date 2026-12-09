@@ -76,7 +76,7 @@ Verify:
 
 The `bb` CLI under `<data>\npm\bb.cmd` returns `HTTP 401` on a machine that is only enrolled. The machine credential is not a user session. Verify through the app instead.
 
-`provider.list_models` errors in the daemon log for agents that are not installed (Codex, Claude Code, cursor-agent, agy, `copilot-acp-sopra`) are expected. They only matter for agents this machine should run. Do not try to fix them, or disable those providers, as part of a connection problem.
+`provider.list_models` errors in the daemon log for agents that are not installed (Codex, Claude Code, grok, agy, `copilot-acp-sopra`) are expected. They only matter for agents this machine should run. Do not try to fix them, or disable those providers, as part of a connection problem.
 
 ### Machine shows offline while the computer is on
 
@@ -99,6 +99,17 @@ copilot login            # device flow: the user approves the code in the browse
 ```
 
 The launcher gives Copilot the token of the gh account `bohdan-krechko-akerbp` (`COPILOT_GH_USER`), so make sure `gh auth status` lists that account too (`gh auth login`). Never run `gh auth switch`, because bb's Copilot integration depends on the active gh account.
+
+### Grok Build (replaces Cursor)
+
+bb 0.51.0 dropped the Cursor provider; Grok Build (`acp-grok`) replaces it and needs the `grok` CLI on the machine. Use the official installer, then sign in with the device flow (the user approves the code in the browser):
+
+```powershell
+irm https://x.ai/cli/install.ps1 | iex          # Windows; macOS/Linux: curl -fsSL https://x.ai/cli/install.sh | bash
+grok login --device-auth
+```
+
+The installer puts `grok`, `agent` and `gork` in `~/.grok/bin` (and links them from `~/.local/bin` on macOS/Linux), so `agent` now starts Grok; `cursor-agent` is left alone. Do not run `cursor-agent update --channel grok`. Check with `bb provider models acp-grok --machine <name>`: it lists `grok-4.7`; `missing_executable` means grok is not on the daemon's PATH, `auth_required` means it is not signed in.
 
 ## 5. bb-setup: Copilot launcher, skills and agent files
 

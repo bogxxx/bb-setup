@@ -151,6 +151,9 @@ type SpawnSpec = {
 // the same launcher, agents, and logic; only the gh login differs. A thread on one stays on it.
 const COPILOT_PROVIDERS = new Set(["acp-github-copilot-cli", "acp-github-copilot-sopra"]);
 
+// Grok Build. bb 0.51.0 removed acp-cursor and made this its replacement; the cantrip agents run here.
+export const GROK_PROVIDER = "acp-grok";
+
 // The second Gemini on Antigravity, the third reviewer for a Claude worker. It must differ from
 // REVIEWERS.gemini.model, or reviewChain's dedup drops this step. Change it here only.
 // Not in the current Antigravity catalog; a start refusal moves the chain past it (see thread.failed).
@@ -164,8 +167,15 @@ const REVIEWERS: Record<string, SpawnSpec> = {
   "gemini-alt": { providerId: "acp-antigravity", model: ANTIGRAVITY_GEMINI_FALLBACK, reasoningLevel: "medium" },
   "claude-opus": { providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "medium" },
   codex: { providerId: "codex", model: "gpt-6.1-sol", reasoningLevel: "medium" },
-  // cantrip-review: its model and instructions come from the agent file. The Neon block is shared with plan.
-  cursor: { providerId: "acp-cursor", agent: { dir: ".cursor", name: "cantrip-review.md" }, blockModel: "gemini-4-neon" },
+  // Grok Build (acp-grok) replaced acp-cursor in bb 0.51.0. It offers grok-4.7 only, so cantrip-review
+  // keeps its instructions but runs on Grok at a fixed xhigh. Grok Build has no service tiers.
+  grok: {
+    providerId: GROK_PROVIDER,
+    model: "grok-4.7",
+    reasoningLevel: "xhigh",
+    agent: { dir: ".cursor", name: "cantrip-review.md" },
+    fitEffort: false,
+  },
   // Fixed medium. No service tier: do not copy fast=false from the Neon agent file, and do not fit effort.
   "antigravity-neon": {
     providerId: "acp-antigravity",
@@ -174,38 +184,27 @@ const REVIEWERS: Record<string, SpawnSpec> = {
     agent: { dir: ".cursor", name: "cantrip-review.md" },
     fitEffort: false,
   },
-  // Fixed xhigh, off Fast, 500k context. Not fitted to the orchestrator's effort.
-  "cursor-grok": {
-    providerId: "acp-cursor",
-    model: "grok-4.7",
-    reasoningLevel: "xhigh",
-    serviceTier: "default",
-    sessionOptions: { context: "500k" },
-    agent: { dir: ".cursor", name: "cantrip-review.md" },
-    fitEffort: false,
-  },
 };
 
 // The reviewer chain for a worker on a provider, tried in order when one runs out of quota.
-// No entry runs on the worker's provider, except Copilot and the Cursor chain below. No exact
+// No entry runs on the worker's provider, except Copilot and the Grok chain's last step. No exact
 // provider and model pair appears twice, so two steps may share a provider when they use
-// separately limited models (Antigravity's Neon and Gemini fallback; Cursor Neon and Cursor Grok).
+// separately limited models (Antigravity's Neon and Gemini fallback).
 // Copilot reviews inside itself on another vendor's model (the Gemini worker gets Opus).
-// A Cursor orchestrator tries Cursor Neon, then Antigravity Neon at fixed medium, then Cursor
-// Grok at fixed xhigh. The Neon block is keyed gemini-4-neon, so a Neon quota does not skip Grok.
-// Cursor work leaves Cursor only for that Antigravity step.
+// A Grok orchestrator tries Antigravity Neon at fixed medium, then the Copilot reviewer on Sol,
+// then Grok 4.7 at fixed xhigh as a last resort.
 // A Claude worker is never reviewed by a Claude model (Opus or Haiku). Everyone else gets
 // Opus 5.5 second, unless it is already first.
 const REVIEW_ORDER: Record<string, string[]> = {
-  "claude-code": ["gemini", "copilot-sol", "gemini-alt", "cursor"],
+  "claude-code": ["gemini", "copilot-sol", "gemini-alt", "grok"],
   "acp-github-copilot-cli": ["copilot-opus"],
   "acp-github-copilot-sopra": ["copilot-opus"],
-  "acp-cursor": ["cursor", "antigravity-neon", "cursor-grok"],
+  [GROK_PROVIDER]: ["antigravity-neon", "copilot-sol", "grok"],
   "acp-antigravity": ["copilot-opus", "codex", "claude-opus"],
   codex: ["gemini", "claude-opus", "copilot-sol"],
 };
 
-const SAME_PROVIDER_REVIEW = new Set([...COPILOT_PROVIDERS, "acp-cursor"]);
+const SAME_PROVIDER_REVIEW = new Set([...COPILOT_PROVIDERS, GROK_PROVIDER]);
 
 // A self-edit's worker is the orchestrator, so its own model decides the vendor. Copilot offers both
 // vendors, so a Claude orchestrator starts at Sol and a GPT one at Opus; the same-vendor step is dropped.
@@ -226,7 +225,7 @@ export function modelVendor(model: string | null | undefined): ModelVendor | nul
   return null;
 }
 
-// Known trade-off, not changed: the Claude chain's Neon step and the Cursor chain's Neon step share
+// Known trade-off, not changed: the Claude chain's Neon step and the Grok chain's Neon step share
 // the block key acp-antigravity:gemini-4-neon. A Neon quota or refusal from either one also skips the other until it ends.
 /**
  * selfEdit: the worker is the orchestrator's own thread. model is that orchestrator's model, or null when
@@ -235,7 +234,7 @@ export function modelVendor(model: string | null | undefined): ModelVendor | nul
 export function reviewChain(parentProviderId: string, selfEdit?: { model: string | null }): SpawnSpec[] {
   const order = (selfEdit && SELF_REVIEW_ORDER[parentProviderId]) || REVIEW_ORDER[parentProviderId] || ["gemini", "claude-opus", "codex"];
   const selfVendor = selfEdit ? modelVendor(selfEdit.model) : null;
-  // Copilot and Cursor review their own work on another vendor's model; everyone else leaves their provider.
+  // Copilot and Grok may review on their own provider; everyone else leaves their provider.
   const excluded = new Set<string>(SAME_PROVIDER_REVIEW.has(parentProviderId) ? [] : [parentProviderId]);
   const seen = new Set<string>();
   const chain: SpawnSpec[] = [];
@@ -277,13 +276,14 @@ function chainProviders(record: ReviewRecord): string {
 }
 
 export function spawnSpec(parentProviderId: string, name: Exclude<SpawnName, "review">): SpawnSpec {
-  if (parentProviderId === "acp-cursor") {
+  if (parentProviderId === GROK_PROVIDER) {
     const agent = {
       explore: "cantrip-explore.md",
       contribute: "cantrip-implement.md",
       plan: "cantrip-plan.md",
     }[name];
-    return { providerId: "acp-cursor", agent: { dir: ".cursor", name: agent } };
+    // cantrip-plan.md pins Gemini Neon, which Grok Build does not offer; plan uses planChain instead.
+    return { providerId: GROK_PROVIDER, model: "grok-4.7", agent: { dir: ".cursor", name: agent } };
   }
   if (parentProviderId === "claude-code") {
     const claude = {
@@ -304,11 +304,10 @@ export function spawnSpec(parentProviderId: string, name: Exclude<SpawnName, "re
   return { providerId: parentProviderId };
 }
 
-/** Planner steps for a Cursor orchestrator. Other providers keep the single spawnSpec pin. */
+/** Planner steps for a Grok orchestrator. Other providers keep the single spawnSpec pin. */
 export function planChain(parentProviderId: string): SpawnSpec[] {
-  if (parentProviderId !== "acp-cursor") return [];
+  if (parentProviderId !== GROK_PROVIDER) return [];
   return [
-    { ...spawnSpec("acp-cursor", "plan"), blockModel: "gemini-4-neon" },
     {
       providerId: "acp-antigravity",
       model: "gemini-4-neon",
@@ -318,11 +317,9 @@ export function planChain(parentProviderId: string): SpawnSpec[] {
       fitEffort: false,
     },
     {
-      providerId: "acp-cursor",
+      providerId: GROK_PROVIDER,
       model: "grok-4.7",
       reasoningLevel: "xhigh",
-      serviceTier: "default",
-      sessionOptions: { context: "500k" },
       agent: { dir: ".cursor", name: "cantrip-plan.md" },
       fitEffort: false,
     },
@@ -761,7 +758,7 @@ export default async function plugin(bb: BbPluginApi) {
           ].join("\n"),
         };
       }
-      if (name === "plan" && parent.providerId === "acp-cursor") {
+      if (name === "plan" && parent.providerId === GROK_PROVIDER) {
         const record: ReviewRecord = {
           kind: "plan",
           orchestratorId: ctx.threadId,
@@ -960,7 +957,7 @@ export default async function plugin(bb: BbPluginApi) {
     const providerId = spec.providerId;
     const model = blockModelKey(spec);
     // The provider-wide key is read first: it also holds blocks written before blocks were per model.
-    // A model block uses blockModel when set, so Cursor Neon plan and review share one key and Grok stays unblocked.
+    // A model block uses blockModel when set, so steps can share one quota key.
     const blocked = (await activeBlock(blockKey(providerId))) ?? (await activeBlock(blockKey(providerId, model)));
     if (blocked) return blocked;
     // Best effort: a provider whose usage report shows a used-up window, or no usable login, is skipped.

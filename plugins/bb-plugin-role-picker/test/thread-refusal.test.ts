@@ -238,7 +238,7 @@ describe("a plan whose model the provider refuses at start", () => {
       kind: "plan",
       orchestratorId: "thr_orch",
       body: "plan it",
-      chain: planChain("acp-cursor"),
+      chain: planChain("acp-grok"),
       index: 0,
       projectId: "proj_1",
       environmentId: null,
@@ -246,12 +246,12 @@ describe("a plan whose model the provider refuses at start", () => {
 
     await env.handlers.get("thread.failed")!({ thread: { id: "thr_refused" }, error: null });
 
-    expect(env.kv.get(blockKey("acp-cursor", "gemini-4-neon"))).toBeDefined();
-    expect(env.kv.has(blockKey("acp-cursor"))).toBe(false);
+    expect(env.kv.get(blockKey("acp-antigravity", "gemini-4-neon"))).toBeDefined();
+    expect(env.kv.has(blockKey("acp-antigravity"))).toBe(false);
     expect(env.spawned[0]).toMatchObject({
-      providerId: "acp-antigravity",
-      model: "gemini-4-neon",
-      sessionOptions: { mode: "plan" },
+      providerId: "acp-grok",
+      model: "grok-4.7",
+      reasoningLevel: "xhigh",
     });
     expect(env.kv.has("plan:thr_next1")).toBe(true);
     expect(env.sent[0].input[0].text).toContain("The plan moved to thr_next1");

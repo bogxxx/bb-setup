@@ -1,17 +1,17 @@
 ---
 name: provider-orchestration
-description: Route development work through the current provider's orchestrator, explorer, planner, and worker. Copilot reviews run on Opus 5.5. Claude reviews run on Gemini 4 Neon, Gemini 3.8 Flash, or the Cursor cantrip reviewer. Use for a task larger than a lookup or one-line edit, and when choosing models for Cursor, Claude Code, or GitHub Copilot.
+description: Route development work through the current provider's orchestrator, explorer, planner, and worker. Copilot reviews run on Opus 5.5. Claude reviews run on Gemini 4 Neon, Gemini 3.8 Flash, or Grok Build with the cantrip reviewer. Use for a task larger than a lookup or one-line edit, and when choosing models for Grok Build (formerly Cursor), Claude Code, or GitHub Copilot.
 ---
 
 # Provider orchestration
 
-The composer Role control chooses regular, orchestrator, or prompt generator. Call `role_choice` and follow it. Regular stays on this thread. Orchestrator follows the provider below. Prompt generator (`interviewer`) interviews the user, spawns only `explore`, and writes a prompt for an Orchestrator thread; its agent files are `interviewer` (Claude, Copilot) and `cantrip-interview` (Cursor).
+The composer Role control chooses regular, orchestrator, or prompt generator. Call `role_choice` and follow it. Regular stays on this thread. Orchestrator follows the provider below. Prompt generator (`interviewer`) interviews the user, spawns only `explore`, and writes a prompt for an Orchestrator thread; its agent files are `interviewer` (Claude, Copilot) and `cantrip-interview` (Grok Build, formerly Cursor).
 
 Detect the provider with `bb thread show $env:BB_THREAD_ID --json` and read `providerId`. The orchestrator file is the system prompt for that role. A lookup stays on the current thread.
 
 ## Planning default (every provider)
 
-Planning is the default. Spawn the planner before any worker: the in-process `planner` agent, the Cursor `cantrip-plan`, or the BB `spawn` name `plan`. Sequence for non-trivial work: explore (if needed), plan, contribute, review loop.
+Planning is the default. Spawn the planner before any worker: the in-process `planner` agent, the `cantrip-plan` (Grok Build or the Cursor app), or the BB `spawn` name `plan`. Sequence for non-trivial work: explore (if needed), plan, contribute, review loop.
 
 The planner designs; it does not diagnose. Finding a root cause, reading CI or job logs, reproducing a failure, and mapping unfamiliar code are exploration: spawn `explore` for them first, then give `plan` the findings (cause, evidence, paths) and ask only for the implementation plan. Never assign "find the root cause and plan the fix" to the planner. A bug with an unknown root cause is explore, then plan.
 
@@ -25,7 +25,7 @@ The reviewer is always a different model family from the worker that wrote the c
 
 | Provider | Worker | Reviewer |
 | --- | --- | --- |
-| Cursor | Grok 4.7 | Gemini Neon (`cantrip-review`) |
+| Grok Build | Grok 4.7 | Gemini 4 Neon on Antigravity (`cantrip-review` instructions) |
 | GitHub Copilot | Gemini 4 Neon | Claude Opus 5.5 (`reviewer`) |
 | Claude Code | Claude Haiku 5.5 | Gemini 4 Neon (Antigravity) |
 
@@ -51,21 +51,23 @@ If no reviewer is left, do not ask the user. Continue. Commit and propagate on t
 
 When the work is done and verified, commit, push, open a pull request, and merge. Do not ask permission. For the bb-setup repo, propagation is `~/src/bb-setup/scripts/sync.sh -m "<what changed>"` and then the propagate-setup-to-machines skill. An application repo propagates by merging the pull request. The only hold is an explicit sentence that the user is not allowed to merge before their decision, or not allowed to create pull requests before their decision. Do not infer a hold from silence, from the user not saying "please commit", or from a review being unavailable.
 
-## Cursor (`acp-cursor`)
+## Grok Build (`acp-grok`, formerly Cursor)
 
-Orchestrator: `~/.cursor/agents/cantrip-goal.md`. It spawns `cantrip-explore`, `cantrip-plan`, `cantrip-implement`, and `cantrip-review`.
+bb 0.51.0 removed the Cursor provider (`acp-cursor`) and replaced it with Grok Build (`acp-grok`). It runs the `grok` CLI (install from https://x.ai/cli: `curl -fsSL https://x.ai/cli/install.sh | bash`, or `irm https://x.ai/cli/install.ps1 | iex` on Windows; sign in with `grok login --device-auth`). The installer also points `agent` at grok; `cursor-agent` stays. Do not run `cursor-agent update --channel grok`. Old `acp-cursor` threads cannot be resumed.
 
-Prompt generator: `~/.cursor/agents/cantrip-interview.md`, model `grok-4.7[reasoning_effort=xhigh,fast=false]`, readonly. It asks questions one at a time and delegates repository questions only to `cantrip-explore`.
+Grok Build lists only `grok-4.7` (reasoning low, medium, high, xhigh; no service tiers, no context option). The cantrip agent files stay in `~/.cursor/agents`; the `spawn` tool reads their instructions from there and pins the model itself.
 
-Leave these model lines as written:
+Orchestrator: `~/.cursor/agents/cantrip-goal.md`. In BB it calls the `spawn` tool with `explore`, `contribute`, `plan`, and `review`.
 
-- cantrip-goal: `claude-opus-5-5[effort=medium,fast=false]`
-- cantrip-plan and cantrip-review: `gemini-4-neon[effort=medium,fast=false]`
-- cantrip-explore and cantrip-implement: `grok-4.7[reasoning_effort=xhigh,fast=false]`
+Prompt generator: `~/.cursor/agents/cantrip-interview.md`, on `grok-4.7` at xhigh, readonly. It asks questions one at a time and delegates repository questions only to `explore`.
 
-Do not replace a bracket pin with a picker slug. The BB Cursor catalog does not list `muse-wonder`, `gemini-4-neon`, `grok-4.7`, or `claude-opus-5-5`. Those pins are for Cursor's own subagents. Do not pass them to `bb thread spawn --provider acp-cursor`. In BB, a Cursor orchestrator's `spawn plan` or `spawn review` tries three steps: (1) Cursor Neon at that orchestrator's reasoning level, passed through because the catalog does not list Neon; (2) Antigravity `gemini-4-neon` at fixed `medium` (`mode=plan` for plan only; not fitted to the orchestrator's effort, and the Neon file's service tier is not copied); (3) Cursor `grok-4.7` at fixed `xhigh` with `serviceTier: "default"` and `context=500k` (not fitted). Cursor work can move to Antigravity for this fallback chain only. `Upgrade your plan to continue` is not the report: wait for the replacement thread id from the plugin, read `bb thread output <id>`, and do not tell the user to upgrade.
+BB `spawn` for a Grok orchestrator:
 
-Inside Cursor, in-process review uses `cantrip-review`. A BB `spawn review` uses the chain above.
+- explore and contribute: `acp-grok`, `grok-4.7`, xhigh, with `cantrip-explore` and `cantrip-implement` instructions.
+- plan: Antigravity `gemini-4-neon` at fixed `medium` with `mode=plan`, then Grok `grok-4.7` at fixed `xhigh` (both with `cantrip-plan` instructions).
+- review: Antigravity `gemini-4-neon` at fixed `medium`, then the Copilot `reviewer` agent on GPT 6.1 Sol, then Grok `grok-4.7` at fixed `xhigh` (with `cantrip-review` instructions). A Grok orchestrator reviewing its own edit on a Grok model skips the Grok step.
+
+The bracket pins in the agent files (`gemini-4-neon[effort=medium,fast=false]`, `grok-4.7[reasoning_effort=xhigh,fast=false]`, `claude-opus-5-5[...]`) are for the Cursor app's own subagents. Leave them as written, and do not pass them to `bb thread spawn --provider acp-grok`.
 
 ## GitHub Copilot (`acp-github-copilot-cli` and `acp-github-copilot-sopra`)
 
@@ -104,17 +106,17 @@ Confirmed catalog ids. Effort: orchestrator and interviewer `medium`; explorer a
 | explorer | `claude-haiku-5-5` |
 | worker | `claude-haiku-5-5` |
 
-Opus and Haiku do not review Claude work. The review is Gemini 4 Neon (`gemini-4-neon` on Antigravity, provider `acp-antigravity`), with Gemini 3.8 Flash (`gemini-3.8-flash` on Antigravity) as a later step in the chain (see the order below). It is `cantrip-review` when the session is Cursor.
+Opus and Haiku do not review Claude work. The review is Gemini 4 Neon (`gemini-4-neon` on Antigravity, provider `acp-antigravity`), with Gemini 3.8 Flash (`gemini-3.8-flash` on Antigravity) as a later step in the chain (see the order below). It is `cantrip-review` inside the Cursor app.
 
-Spawn the review with the `spawn` tool, name `review`, and `worker` set to the contribute thread id. The tool sets provider `acp-antigravity`, model `gemini-4-neon`, and the orchestrator's reasoning level (fitted to Neon's catalog levels, low to xhigh; `medium` when that cannot be read). It tries the reviewers in order (Neon, the Copilot `reviewer` on GPT 6.1 Sol, Gemini 3.8 Flash, then Cursor) and skips any model that is out of quota. A model the provider refuses at thread start (an unknown model) is skipped the same way, blocked for that model only. Do not pass `--option agent=reviewer` (that is the Copilot persona, Opus 5.5), and do not run `bb thread spawn` for the review, because that skips the loop protocol. Allow at most two fix rounds (see Review loop).
+Spawn the review with the `spawn` tool, name `review`, and `worker` set to the contribute thread id. The tool sets provider `acp-antigravity`, model `gemini-4-neon`, and the orchestrator's reasoning level (fitted to Neon's catalog levels, low to xhigh; `medium` when that cannot be read). It tries the reviewers in order (Neon, the Copilot `reviewer` on GPT 6.1 Sol, Gemini 3.8 Flash, then Grok Build `grok-4.7`) and skips any model that is out of quota. A model the provider refuses at thread start (an unknown model) is skipped the same way, blocked for that model only. Do not pass `--option agent=reviewer` (that is the Copilot persona, Opus 5.5), and do not run `bb thread spawn` for the review, because that skips the loop protocol. Allow at most two fix rounds (see Review loop).
 
 ## Effort in BB spawns
 
 `spawn plan` and `spawn review` run at the calling orchestrator's reasoning level, fitted to the target model's catalog levels (`lib/effort.ts`). A level the model does not list moves to the nearest listed one below it. A model the catalog does not list gets the orchestrator's level as it is. When that level cannot be read, the spawn pins apply (`medium`). Copilot ids swap their `-<level>` suffix only to a listed id. `spawn explore` and `spawn contribute` keep their pins.
 
-A Cursor orchestrator's BB `spawn plan` and `spawn review` keep that fitting on step 1 only (Cursor Neon at the orchestrator's effort). Step 2 is Antigravity `gemini-4-neon` at fixed `medium` (`mode=plan` for plan only; not fitted). Step 3 is Cursor `grok-4.7` at fixed `xhigh` with `serviceTier: "default"` and `context=500k` (not fitted). `Upgrade your plan to continue` is not the report: wait for the replacement thread id, read `bb thread output <id>`, and do not tell the user to upgrade.
+A Grok orchestrator's BB `spawn plan` and `spawn review` are not fitted: every step has a fixed level (Antigravity Neon `medium`, Grok `grok-4.7` `xhigh`); the Copilot Sol review step is fitted as usual.
 
-Not affected: the in-process Copilot planner (`-medium` in its agent file), the in-process Cursor planner and reviewer (bracket pins), explore and contribute, and the orchestrator and prompt generator levels.
+Not affected: the in-process Copilot planner (`-medium` in its agent file), the Cursor app's in-process planner and reviewer (bracket pins), explore and contribute, and the orchestrator and prompt generator levels.
 
 ## Any other provider
 
@@ -123,4 +125,4 @@ Explore, plan, and implement with models from that provider's live catalog. Do n
 - Worker is not Gemini: review with Gemini 4 Neon, through the `spawn` tool with name `review` as in Claude Code.
 - Worker is Gemini, for example on Antigravity: the `spawn` tool with name `review` on an Antigravity parent uses the Copilot reviewer persona (provider `acp-github-copilot-cli`, model `claude-opus-5.5-medium`, reasoning level the orchestrator's, fitted to the model (`medium` when it cannot be read), `agent=reviewer`). Do not pass `--option agent=reviewer` yourself.
 
-The `spawn` tool maps `review` for Claude Code, GitHub Copilot, Cursor, and Antigravity parents. For any other parent, `spawn review` runs on the parent's own provider, which is the worker's family, so do not use it for review. Use `bb thread spawn` with the provider and options above, pass `--parent-self`, `--permission-mode full`, and `--parent-notifications stuck`, and write the loop protocol into the prompt yourself: the `REVIEW round` message to the worker, the two-round limit, and the `CLEAN` and `ESCALATE` endings. Say in the report that you did this.
+The `spawn` tool maps `review` for Claude Code, GitHub Copilot, Grok Build, and Antigravity parents. For any other parent, `spawn review` runs on the parent's own provider, which is the worker's family, so do not use it for review. Use `bb thread spawn` with the provider and options above, pass `--parent-self`, `--permission-mode full`, and `--parent-notifications stuck`, and write the loop protocol into the prompt yourself: the `REVIEW round` message to the worker, the two-round limit, and the `CLEAN` and `ESCALATE` endings. Say in the report that you did this.

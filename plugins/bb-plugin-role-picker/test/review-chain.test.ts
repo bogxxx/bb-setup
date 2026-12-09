@@ -6,12 +6,12 @@ const pairs = (parent: string) =>
   reviewChain(parent).map((spec) => [spec.providerId, reviewerModelKey(spec)]);
 
 describe("reviewChain", () => {
-  test("a Claude worker tries Neon, Copilot Sol, the Gemini fallback, then Cursor", () => {
+  test("a Claude worker tries Neon, Copilot Sol, the Gemini fallback, then Grok", () => {
     expect(pairs("claude-code")).toEqual([
       ["acp-antigravity", "gemini-4-neon"],
       ["acp-github-copilot-cli", "gpt-6.1-sol-medium"],
       ["acp-antigravity", ANTIGRAVITY_GEMINI_FALLBACK],
-      ["acp-cursor", "cantrip-review.md"],
+      ["acp-grok", "grok-4.7"],
     ]);
     expect(reviewChain("claude-code")[0]).toMatchObject({
       providerId: "acp-antigravity",
@@ -30,33 +30,30 @@ describe("reviewChain", () => {
     expect(pairs("acp-antigravity").map(([provider]) => provider)).not.toContain("acp-antigravity");
   });
 
-  test("a Cursor orchestrator tries Neon, Antigravity Neon, then Grok", () => {
-    expect(pairs("acp-cursor")).toEqual([
-      ["acp-cursor", "cantrip-review.md"],
+  test("a Grok orchestrator tries Antigravity Neon, Copilot Sol, then Grok", () => {
+    expect(pairs("acp-grok")).toEqual([
       ["acp-antigravity", "gemini-4-neon"],
-      ["acp-cursor", "grok-4.7"],
+      ["acp-github-copilot-cli", "gpt-6.1-sol-medium"],
+      ["acp-grok", "grok-4.7"],
     ]);
-    const chain = reviewChain("acp-cursor");
-    expect(chain[0].model).toBeUndefined();
-    expect(chain[0].blockModel).toBe("gemini-4-neon");
-    expect(chain[1]).toMatchObject({
+    const chain = reviewChain("acp-grok");
+    expect(chain[0]).toMatchObject({
       providerId: "acp-antigravity",
       model: "gemini-4-neon",
       reasoningLevel: "medium",
       fitEffort: false,
       agent: { dir: ".cursor", name: "cantrip-review.md" },
     });
-    expect(chain[1].serviceTier).toBeUndefined();
-    expect(chain[1].sessionOptions).toBeUndefined();
+    expect(chain[0].serviceTier).toBeUndefined();
+    expect(chain[0].sessionOptions).toBeUndefined();
     expect(chain[2]).toMatchObject({
-      providerId: "acp-cursor",
+      providerId: "acp-grok",
       model: "grok-4.7",
       reasoningLevel: "xhigh",
-      serviceTier: "default",
-      sessionOptions: { context: "500k" },
       fitEffort: false,
       agent: { dir: ".cursor", name: "cantrip-review.md" },
     });
+    expect(chain[2].serviceTier).toBeUndefined();
   });
 
   test("Copilot CLI, Copilot Sopra and Codex chains are unchanged", () => {

@@ -341,17 +341,11 @@ describe("self-edit review picks a reviewer on another vendor than the orchestra
     });
   });
 
-  test("a Cursor orchestrator on Gemini skips Neon and is reviewed by Cursor Grok", async () => {
-    const { env } = await selfReview("acp-cursor", "gemini-4-neon");
-    expect(env.spawned[0]).toMatchObject({ providerId: "acp-cursor", model: "grok-4.7" });
-    expect((env.kv.get("review:thr_child1") as any).chain.map((step: any) => step.model ?? step.blockModel)).toEqual(["grok-4.7"]);
-  });
-
-  test("a Cursor orchestrator on Grok keeps the two Neon steps", async () => {
-    const { env } = await selfReview("acp-cursor", "grok-4.7");
+  test("a Grok orchestrator on Grok is reviewed by Neon, then Copilot Sol", async () => {
+    const { env } = await selfReview("acp-grok", "grok-4.7");
     const chain = (env.kv.get("review:thr_child1") as any).chain;
-    expect(chain.map((step: any) => step.providerId)).toEqual(["acp-cursor", "acp-antigravity"]);
-    expect(env.spawned[0].providerId).toBe("acp-cursor");
+    expect(chain.map((step: any) => step.providerId)).toEqual(["acp-antigravity", "acp-github-copilot-cli"]);
+    expect(env.spawned[0]).toMatchObject({ providerId: "acp-antigravity", model: "gemini-4-neon" });
   });
 
   test("an Antigravity orchestrator on Claude is reviewed by Codex", async () => {

@@ -50,16 +50,10 @@ describe("reviewChain for a self-edit", () => {
     ]);
   });
 
-  test("a Cursor orchestrator on Gemini is reviewed by Cursor Grok only", () => {
-    const chain = reviewChain("acp-cursor", { model: "gemini-4-neon" });
-    expect(chain.map((spec) => spec.model)).toEqual(["grok-4.7"]);
-    expect(chain[0]).toMatchObject({ providerId: "acp-cursor", fitEffort: false });
-  });
-
-  test("a Cursor orchestrator on Grok is reviewed by the two Neon steps only", () => {
-    expect(pairs("acp-cursor", { model: "grok-4.7" })).toEqual([
-      ["acp-cursor", "cantrip-review.md"],
+  test("a Grok orchestrator on Grok skips the Grok step", () => {
+    expect(pairs("acp-grok", { model: "grok-4.7" })).toEqual([
       ["acp-antigravity", "gemini-4-neon"],
+      ["acp-github-copilot-cli", "gpt-6.1-sol-medium"],
     ]);
   });
 

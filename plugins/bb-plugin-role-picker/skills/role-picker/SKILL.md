@@ -1,6 +1,6 @@
 ---
 name: role-picker
-description: Read the composer Role control before development work. Use when choosing regular work, the orchestrator, or the prompt generator on Cursor, Claude Code, or GitHub Copilot.
+description: Read the composer Role control before development work. Use when choosing regular work, the orchestrator, or the prompt generator on Grok Build (formerly Cursor), Claude Code, or GitHub Copilot.
 ---
 
 # Role picker
@@ -13,7 +13,7 @@ Orchestrator delegates. It may do quick read-only lookups itself, and it may mak
 
 GitHub Copilot does not load BB plugin tools: it rejects bb's stdio tool bridge (`bb-bridge`), so `spawn` and `role_choice` never appear there. Use the terminal equivalent, which behaves identically: `bb plugin run role-picker spawn <explore|contribute|plan|review> --assignment-file <path> [--worker <thr_id>]` after writing the assignment file (see Writing the assignment below). Use this `bb plugin run` form rather than the `bb roles` shorthand: on Windows the shorthand can crash at exit (libuv assertion, non-zero exit code) even after the command succeeded, which invites a duplicate spawn. Never stop and report that `spawn` is missing.
 
-Prompt generator means interview the user and write a prompt for an Orchestrator thread. It is read-only: it asks questions with `AskUserQuestion` (on GitHub Copilot, with `bb roles ask`; see below), may call `spawn` with `name` set to `explore` only, and shows the final prompt in chat. It does not start a thread or write a file. On Cursor it runs `cantrip-interview`; on Claude Code, `interviewer`; on Copilot, `interviewer`.
+Prompt generator means interview the user and write a prompt for an Orchestrator thread. It is read-only: it asks questions with `AskUserQuestion` (on GitHub Copilot, with `bb roles ask`; see below), may call `spawn` with `name` set to `explore` only, and shows the final prompt in chat. It does not start a thread or write a file. On Grok Build (`acp-grok`, formerly Cursor) it runs `cantrip-interview`; on Claude Code, `interviewer`; on Copilot, `interviewer`.
 
 `spawn` returns the thread id as soon as the thread exists, and bb wakes the orchestrator with a `[bb system]` message when that thread ends its turn. The orchestrator ends its turn instead of polling, then reads the report with `bb thread output <id>` before using it. Polling is expensive: a wake-up after the prompt cache expired (5 minutes on Anthropic) re-sends the whole conversation at cache-write price. When an agent must block inside a turn (the reviewer, the prompt generator), it uses `bb thread wait <id> --timeout 4m` and repeats it.
 

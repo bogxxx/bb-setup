@@ -140,114 +140,78 @@ describe("spawn review follows the orchestrator's effort", () => {
 
 const NEON_LEVELS = ["low", "medium", "high", "xhigh"];
 
-function cursorParent() {
+function grokParent() {
   return fakeBb({
-    providerId: "acp-cursor",
+    providerId: "acp-grok",
     level: "xhigh",
     catalogs: { "acp-antigravity": [entry("gemini-4-neon", NEON_LEVELS)] },
   });
 }
 
-describe("Cursor plan and review fall back through Antigravity Neon to Grok", () => {
-  test("a plan hops to Antigravity Neon, then to Cursor Grok, on the upgrade sentence", async () => {
-    const env = cursorParent();
+describe("Grok plan and review start on Antigravity Neon and fall back", () => {
+  test("a plan starts on Antigravity Neon in plan mode, then hops to Grok on a quota notice", async () => {
+    const env = grokParent();
     await plugin(env.bb);
     await env.spawn("plan");
     expect(env.spawned[0]).toMatchObject({
-      providerId: "acp-cursor",
-      model: "gemini-4-neon",
-      reasoningLevel: "xhigh",
-      serviceTier: "default",
-    });
-    expect(env.kv.get("plan:thr_next1")).toBeTruthy();
-
-    await env.handlers.get("thread.idle")!({
-      thread: { id: "thr_next1" },
-      lastAssistantText: "Upgrade your plan to continue",
-    });
-    expect(env.kv.has("quota-blocked:acp-cursor:gemini-4-neon")).toBe(true);
-    expect(env.kv.has("quota-blocked:acp-cursor")).toBe(false);
-    expect(env.kv.has("plan:thr_next1")).toBe(false);
-    expect(env.spawned[1]).toMatchObject({
       providerId: "acp-antigravity",
       model: "gemini-4-neon",
       reasoningLevel: "medium",
       sessionOptions: { mode: "plan" },
     });
-    expect(env.spawned[1].serviceTier).toBeUndefined();
-    expect(env.spawned[1].prompt).toContain("# Mode: plan");
-    expect(env.spawned[1].prompt).toContain("Plan only.");
-
-    await env.handlers.get("thread.idle")!({
-      thread: { id: "thr_next2" },
-      lastAssistantText: "Upgrade your plan to continue",
-    });
-    expect(env.spawned[2]).toMatchObject({
-      providerId: "acp-cursor",
-      model: "grok-4.7",
-      reasoningLevel: "xhigh",
-      serviceTier: "default",
-      sessionOptions: { context: "500k" },
-    });
-    expect(env.spawned[2].prompt).toContain("# Mode: plan");
-    expect(env.spawned[2].prompt).toContain("Plan only.");
-  });
-
-  test("a review hops to Antigravity Neon without plan mode, then to Cursor Grok", async () => {
-    const env = cursorParent();
-    await plugin(env.bb);
-    await env.spawn("review", { worker: "thr_worker" });
-    expect(env.spawned[0]).toMatchObject({
-      providerId: "acp-cursor",
-      model: "gemini-4-neon",
-      reasoningLevel: "xhigh",
-      serviceTier: "default",
-    });
-    expect(env.kv.get("review:thr_next1")).toBeTruthy();
+    expect(env.spawned[0].serviceTier).toBeUndefined();
+    expect(env.spawned[0].prompt).toContain("# Mode: plan");
+    expect(env.spawned[0].prompt).toContain("Plan only.");
+    expect(env.kv.get("plan:thr_next1")).toBeTruthy();
 
     await env.handlers.get("thread.idle")!({
       thread: { id: "thr_next1" },
-      lastAssistantText: "Upgrade your plan to continue",
+      lastAssistantText: "⚠ Individual quota reached. Resets in 1h.",
     });
+    expect(env.kv.has("quota-blocked:acp-antigravity:gemini-4-neon")).toBe(true);
     expect(env.spawned[1]).toMatchObject({
+      providerId: "acp-grok",
+      model: "grok-4.7",
+      reasoningLevel: "xhigh",
+    });
+    expect(env.spawned[1].serviceTier).toBeUndefined();
+    expect(env.spawned[1].sessionOptions).toBeUndefined();
+    expect(env.spawned[1].prompt).toContain("# Mode: plan");
+  });
+
+  test("a review starts on Antigravity Neon without plan mode, then hops to Copilot Sol", async () => {
+    const env = grokParent();
+    await plugin(env.bb);
+    await env.spawn("review", { worker: "thr_worker" });
+    expect(env.spawned[0]).toMatchObject({
       providerId: "acp-antigravity",
       model: "gemini-4-neon",
       reasoningLevel: "medium",
     });
-    expect(env.spawned[1].serviceTier).toBeUndefined();
-    expect(env.spawned[1].sessionOptions).toBeUndefined();
-    expect(env.spawned[1].prompt).toContain("# Mode: review");
-    expect(env.spawned[1].prompt).toContain("Review loop.");
+    expect(env.spawned[0].sessionOptions).toBeUndefined();
+    expect(env.spawned[0].prompt).toContain("# Mode: review");
+    expect(env.spawned[0].prompt).toContain("Review loop.");
 
     await env.handlers.get("thread.idle")!({
-      thread: { id: "thr_next2" },
+      thread: { id: "thr_next1" },
       lastAssistantText: "⚠ Individual quota reached. Resets in 1h.",
     });
-    expect(env.spawned[2]).toMatchObject({
-      providerId: "acp-cursor",
-      model: "grok-4.7",
-      reasoningLevel: "xhigh",
-      serviceTier: "default",
-      sessionOptions: { context: "500k" },
+    expect(env.spawned[1]).toMatchObject({
+      providerId: "acp-github-copilot-cli",
+      sessionOptions: { agent: "reviewer" },
     });
-    expect(env.spawned[2].prompt).toContain("# Mode: review");
-    expect(env.spawned[2].prompt).toContain("Review loop.");
   });
 
-  test("a Neon plan block skips Cursor Neon for the next review", async () => {
-    const env = cursorParent();
+  test("a Neon plan block skips Neon for the next review", async () => {
+    const env = grokParent();
     await plugin(env.bb);
     await env.spawn("plan");
     await env.handlers.get("thread.idle")!({
       thread: { id: "thr_next1" },
-      lastAssistantText: "Upgrade your plan to continue",
+      lastAssistantText: "⚠ Individual quota reached. Resets in 1h.",
     });
     await env.spawn("review", { worker: "thr_worker" });
-    expect(env.spawned[2]).toMatchObject({
-      providerId: "acp-antigravity",
-      model: "gemini-4-neon",
-      reasoningLevel: "medium",
-    });
+    expect(env.spawned[2]).toMatchObject({ providerId: "acp-github-copilot-cli" });
     expect(env.spawned).toHaveLength(3);
   });
 });
