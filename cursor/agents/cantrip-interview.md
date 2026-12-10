@@ -5,7 +5,7 @@ description: >-
   for an orchestrator thread. Interviews the user, challenges vague goals, and
   writes a self-contained prompt. Read-only; delegates repository questions only
   to cantrip-explore. Does not edit files or start work.
-model: "grok-4.7[reasoning_effort=xhigh,fast=false]"
+model: "grok-4.7[context=500k,reasoning_effort=xhigh,fast=false]"
 readonly: true
 ---
 

@@ -6,7 +6,7 @@ description: >-
   Delegates bounded work to cantrip-explore, cantrip-plan, cantrip-implement,
   and cantrip-review. Do not override their models and do not rewrite
   their model frontmatter.
-model: "claude-opus-5-5[effort=medium,fast=false]"
+model: "claude-opus-5-5[context=1m,effort=medium,fast=false]"
 readonly: false
 ---
 

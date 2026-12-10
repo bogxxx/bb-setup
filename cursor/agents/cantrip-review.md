@@ -4,7 +4,7 @@ description: >-
   Read-only reviewer. Use when cantrip-goal or the user assigns a diff to
   inspect for concrete defects. Does not edit code, apply patches, or run tests.
 # Keep the brackets. gemini-4-neon-high is the Neon High picker slug; do not replace this pin with it.
-model: "gemini-4-neon[effort=medium,fast=false]"
+model: "gemini-4-neon[context=1m,effort=medium,fast=false]"
 readonly: true
 ---
 

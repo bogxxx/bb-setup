@@ -5,7 +5,7 @@ description: >-
   code change. Implements that assignment and runs the verification it lists. Does not decide
   that the overall goal is complete.
 # Keep the brackets. grok-4.7-xhigh drops fast=false, and Fast is then the default.
-model: "grok-4.7[reasoning_effort=xhigh,fast=false]"
+model: "grok-4.7[context=500k,reasoning_effort=xhigh,fast=false]"
 readonly: false
 ---
 
