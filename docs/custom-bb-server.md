@@ -1,20 +1,20 @@
 # Custom bb server build on oracle
 
-The bb server on `oracle` (bogxxx.getbb.app) runs stock npm `bb-app` 0.51.0 from `app-versions/0.51.0`. The custom directories stay on disk as rollback. Stock does not include the local patches.
+The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.51.0-custom-d410f427-ctx-copilot`. That directory is `0.51.0-custom-d410f427-ctx-suffix` plus one picker change: Copilot `-standard` model ids share a context control with the long-window id. The Copilot launcher reads `maxPromptTokens` (the old field was `contextMax`).
 
 | | |
 |---|---|
-| Running | `app-versions/0.51.0` (stock npm `bb-app` 0.51.0, package version `0.51.0`). |
-| Rollback targets | `0.51.0-custom-d410f427-ctx-suffix` (package `0.51.0+d410f427`; previous running build). Then `0.51.0-custom-d410f427-ctx-meter`, `0.51.0-custom-d410f427-ctx`, `0.51.0-custom-d410f427`. Older: `app-versions/0.50.1+copilot-mcp-warn` (previous live build: 0.50.1 + sidebar fixes + Copilot warning fix; still has acp-cursor), `0.50.1-sidebar-nesting-9`, `0.50.1-sidebar-nesting-8`, `0.50.1` (stock 0.50.1). Switch back with `scripts/switch-bb-app-version.sh <name>`. A pre-switch backup (bb.db copy, plugin DB snapshots, unit file) is in `~/backups/bb-upgrade-0.51.0-20261209T012310Z/`. |
+| Running | `app-versions/0.51.0-custom-d410f427-ctx-copilot` (ctx-suffix, with Copilot context sizes grouped in the picker). |
+| Rollback targets | `0.51.0-custom-d410f427-ctx-suffix` (previous running build). Then `0.51.0` (stock npm `bb-app` 0.51.0), `0.51.0-custom-d410f427-ctx-meter`, `0.51.0-custom-d410f427-ctx`, `0.51.0-custom-d410f427`. Older: `app-versions/0.50.1+copilot-mcp-warn` (previous live build: 0.50.1 + sidebar fixes + Copilot warning fix; still has acp-cursor), `0.50.1-sidebar-nesting-9`, `0.50.1-sidebar-nesting-8`, `0.50.1` (stock 0.50.1). Switch back with `scripts/switch-bb-app-version.sh <name>`. A pre-switch backup (bb.db copy, plugin DB snapshots, unit file) is in `~/backups/bb-upgrade-0.51.0-20261209T012310Z/`. |
 | Base | get-bb/bb tag `desktop-v0.51.0` (`2f766f523f`, package 0.51.0) |
 | Source | fork `bogxxx/bb`, branch `custom-0.51.0`, tip `09db9ca14`. On top of `d410f4272`: `8719c3b51` (occupied count is `_meta.totalTokens`, selected window including `[context=]`, no session-start used 0) and `09db9ca14` (`session/set_model` and `session/set_config_option` receive the full `[context=]` id, and a prompt result with no modelId keeps that selected window). The branch also has `6adf5ddee` (sidebar port) and `d410f4272` (Copilot MCP warning fix). The version bump to `0.51.0+d410f427` in `packages/bb-app/package.json` is not committed, as in earlier deploys. The older 0.50.1 line is branch `deploy/sidebar-archived-paste-title` (tip `b9bfefcf`, `bohdan-krechko-akerbp/bb` `main` matches it). |
 | Unit | `~/.config/systemd/user/bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service`; its `ExecStart` names the app version |
 
 ## Stock npm 0.51.0 (2026-12-09)
 
-The running server is stock npm `bb-app` 0.51.0 in `app-versions/0.51.0`. Rollback is `app-versions/0.51.0-custom-d410f427-ctx-suffix`.
+Stock npm `bb-app` 0.51.0 remains in `app-versions/0.51.0` as a rollback. The running build is `0.51.0-custom-d410f427-ctx-copilot`.
 
-These behaviors are not in the running server. They stay in the custom directories and in this repo as a record. They cannot move into a plugin or into config:
+These behaviors are in the running custom build. They are not in the stock `app-versions/0.51.0` rollback. They cannot move into a plugin or into config:
 
 - Native context meter. History stays in [`patches/grok-context-meter/`](../patches/grok-context-meter/).
 - Sidebar archive, snooze, and hidden-row changes inside builtin thread-list.

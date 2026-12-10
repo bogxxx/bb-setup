@@ -152,8 +152,13 @@ async function probeTiers(copilot, env) {
     const tiers = new Map();
     for (const model of models) {
       const prices = model.billing?.tokenPrices;
-      const long = prices?.longContext?.contextMax;
-      if (long) tiers.set(model.id, { standard: prices.contextMax, long });
+      // Copilot used to report contextMax. Current builds report maxPromptTokens,
+      // with the larger window under longContext.maxPromptTokens.
+      const standard = prices?.contextMax ?? prices?.maxPromptTokens;
+      const long = prices?.longContext?.contextMax ?? prices?.longContext?.maxPromptTokens;
+      if (typeof long === "number" && typeof standard === "number" && long > standard) {
+        tiers.set(model.id, { standard, long });
+      }
     }
     return tiers;
   } finally {
