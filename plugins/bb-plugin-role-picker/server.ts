@@ -478,7 +478,7 @@ const INTERVIEWER_PROCEDURE = (ask: string) => [
 export function procedure(providerId: string, role: Role, spawned: SpawnedRecord | null = null): string {
   if (spawned) return childProcedure(providerId, spawned);
   if (role === "regular") {
-    return "Role: regular. Work in this session with your own tools, or use spawn (explore, contribute, plan, review) whenever helpful. Regular mode places no restrictions on how you work.";
+    return "Role: regular. Regular mode places no restrictions on how you work: work in this session with your own tools, or spawn any agents you need.";
   }
   if (role === "interviewer") return INTERVIEWER_PROCEDURE(COPILOT_PROVIDERS.has(providerId) ? INTERVIEWER_ASK_CLI : INTERVIEWER_ASK_TOOL);
   return [
