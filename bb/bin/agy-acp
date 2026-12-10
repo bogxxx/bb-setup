@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Unix shim for bb's Antigravity ACP launcher; the logic is in agy-acp.mjs.
+# ~/.local/bin/agy-acp links here, so bb's provider-acp setting can use the
+# bare command "agy-acp" on every machine.
+DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+NODE="$(command -v node || echo /opt/homebrew/bin/node)"
+exec "$NODE" "$DIR/agy-acp.mjs" "$@"

@@ -55,6 +55,7 @@ LINKS=(
   "$BB_DIR/AGENTS.md|$REPO/bb/AGENTS.md"
   "$CLAUDE_DIR/CLAUDE.md|$REPO/claude/CLAUDE.md"
   "$HOME/.local/bin/bb|$REPO/bb/bin/bb"
+  "$HOME/.local/bin/agy-acp|$REPO/bb/bin/agy-acp"
   "$HOME/.local/bin/copilot-acp|$REPO/bb/bin/copilot-acp"
   "$HOME/.copilot/agents/orchestrator.agent.md|$REPO/copilot/agents/orchestrator.agent.md"
   "$HOME/.copilot/agents/explorer.agent.md|$REPO/copilot/agents/explorer.agent.md"
