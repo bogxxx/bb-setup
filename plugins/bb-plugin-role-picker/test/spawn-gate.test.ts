@@ -99,7 +99,7 @@ describe("spawnPermission", () => {
   const matrix: [string, Role, SpawnedRecord | null, string[], 1 | 2][] = [
     ["orchestrator", "orchestrator", null, [...NAMES], 1],
     ["prompt generator", "interviewer", null, ["explore"], 1],
-    ["regular", "regular", null, [], 1],
+    ["regular", "regular", null, [...NAMES], 1],
     ["spawned explore", "regular", explore1, ["explore"], 2],
     ["spawned contribute", "regular", contribute1, ["explore", "contribute"], 2],
     ["spawned plan", "regular", plan1, [], 2],
@@ -122,9 +122,9 @@ describe("spawnPermission", () => {
   }
 
   test("refusal texts name the rule that refused", () => {
-    expect(spawnPermission("regular", null, "explore")).toEqual({
+    expect(spawnPermission("interviewer", null, "contribute")).toEqual({
       ok: false,
-      text: "spawn is for the orchestrator role, the prompt generator (explore only), and spawned explore and contribute threads.",
+      text: "The prompt generator may spawn explore only.",
     });
     expect(spawnPermission("regular", explore1, "contribute")).toEqual({ ok: false, text: "A spawned explore may spawn explore only." });
     expect(spawnPermission("regular", contribute1, "plan")).toEqual({
@@ -219,14 +219,14 @@ describe("spawn in the plugin: the KV record grants and limits spawn", () => {
     expect(env.spawned).toHaveLength(0);
   });
 
-  test("metadata that says it was spawned is not a spawn record: the thread is refused", async () => {
+  test("metadata that says it was spawned is not a spawn record: interviewer is still refused contribute", async () => {
     const env = fakeBb({
-      thr_fake: { metadata: { role: "regular", spawnedAs: "explore", spawnDepth: 1, spawnedBy: "thr_orch" } },
+      thr_fake: { metadata: { role: "interviewer", spawnedAs: "contribute", spawnDepth: 1, spawnedBy: "thr_orch" } },
     });
     await plugin(env.bb);
-    const result = await env.spawn("thr_fake", "explore");
+    const result = await env.spawn("thr_fake", "contribute");
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe("spawn is for the orchestrator role, the prompt generator (explore only), and spawned explore and contribute threads.");
+    expect(result.content[0].text).toBe("The prompt generator may spawn explore only.");
     expect(env.spawned).toHaveLength(0);
   });
 

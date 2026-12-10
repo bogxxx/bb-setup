@@ -7,7 +7,7 @@ description: Read the composer Role control before development work. Use when ch
 
 Call the `role_choice` tool before a development task. Follow the role it returns. If `role_choice` is not in your tool list, run `bb plugin run role-picker show` instead.
 
-Regular is the default thread: it does the work in this session with its own tools. The spawn tool refuses a regular thread.
+Regular is the default thread: work in this session with your own tools, or use `spawn` (`explore`, `contribute`, `plan`, or `review`) whenever helpful. Regular mode places no restrictions.
 
 Orchestrator delegates. It may do quick read-only lookups itself, and it may make a simple change itself. Everything else goes through `spawn` with `name` set to `explore`, `contribute`, `plan`, or `review`. Those are the only four. Planning is the default: spawn `plan` before any `contribute`, and skip it only when the change is small (about one file or a few lines), unambiguous, has an obvious approach with no design choices, and needs no exploration. State the skip in one line. When in doubt, plan. For a simple change the orchestrator skips the plan, edits it itself, runs its check, then spawns `review` with `worker` set to its own thread id; the reviewer's `REVIEW round` messages go back to it. `plan` designs and does not diagnose: root causes, CI or job logs, reproductions, and mapping unfamiliar code go to `explore` first, and `plan` gets the findings. `contribute` is the worker and does every other edit. Explore may use the terminal. Every spawned agent starts with full access in BB.
 

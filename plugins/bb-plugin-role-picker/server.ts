@@ -104,11 +104,11 @@ export function spawnPermission(role: Role, spawned: SpawnedRecord | null, name:
     if (spawned.name === "contribute") return refuse("A spawned contribute may spawn explore or contribute only.");
     return refuse("A spawned plan or review may not spawn.");
   }
-  if (role === "orchestrator") return { ok: true, depth: 1 };
+  if (role === "regular" || role === "orchestrator") return { ok: true, depth: 1 };
   if (role === "interviewer") {
     return name === "explore" ? { ok: true, depth: 1 } : refuse("The prompt generator may spawn explore only.");
   }
-  return refuse("spawn is for the orchestrator role, the prompt generator (explore only), and spawned explore and contribute threads.");
+  return refuse("This role may not spawn.");
 }
 
 /**
@@ -478,7 +478,7 @@ const INTERVIEWER_PROCEDURE = (ask: string) => [
 export function procedure(providerId: string, role: Role, spawned: SpawnedRecord | null = null): string {
   if (spawned) return childProcedure(providerId, spawned);
   if (role === "regular") {
-    return "Role: regular. This is the default thread: do the work in this session with your own tools. The spawn tool is for the Orchestrator, the prompt generator, and spawned explore and contribute threads; it refuses a regular thread.";
+    return "Role: regular. Work in this session with your own tools, or use spawn (explore, contribute, plan, review) whenever helpful. Regular mode places no restrictions on how you work.";
   }
   if (role === "interviewer") return INTERVIEWER_PROCEDURE(COPILOT_PROVIDERS.has(providerId) ? INTERVIEWER_ASK_CLI : INTERVIEWER_ASK_TOOL);
   return [
@@ -675,7 +675,7 @@ export default async function plugin(bb: BbPluginApi) {
     description:
       "Spawn one of the four agents: explore, contribute, plan, or review. Plan before any contribute unless the change is small and obvious. Returns the thread id immediately. A review takes the contribute thread id as worker and sends its defects straight to that worker. The orchestrator delegates, and may make a simple change itself. A spawned explore may spawn explore; a spawned contribute may spawn explore or contribute; their children may not spawn. The prompt generator role may call spawn with name explore only.",
     instructions:
-      "Orchestrators delegate with spawn. If this spawn tool is missing (GitHub Copilot does not load BB plugin tools), run bb plugin run role-picker spawn <name> --assignment-file <path> [--worker <thr_id>] instead; it is identical. The only names are explore, contribute, plan, and review. contribute is the worker. plan only designs: root causes, logs, and investigation go to explore first, and plan gets the findings. Planning is the default: spawn plan before contribute, and skip it only when the change is small, unambiguous, obvious, and needs no exploration (state the skip in one line). spawn returns the thread id immediately, and bb wakes you when that thread ends its turn: end your turn instead of polling. Review loop: spawn contribute and read its report when woken; then spawn review with worker set to the contribute thread id. The reviewer sends defects to that worker and reports to you only at the end: CLEAN, or ESCALATE. Ignore wake-ups from the worker's fix rounds while its reviewer runs. Read bb thread output <id> before using a report. A spawned explore may spawn explore; a spawned contribute may spawn explore or contribute; their children may not spawn. Spawning through this tool is authorized for the roles it allows. The prompt generator role may call spawn with name explore only. " +
+      "Regular threads and orchestrators may delegate with spawn. If this spawn tool is missing (GitHub Copilot does not load BB plugin tools), run bb plugin run role-picker spawn <name> --assignment-file <path> [--worker <thr_id>] instead; it is identical. The only names are explore, contribute, plan, and review. contribute is the worker. plan only designs: root causes, logs, and investigation go to explore first, and plan gets the findings. Planning is the default: spawn plan before contribute, and skip it only when the change is small, unambiguous, obvious, and needs no exploration (state the skip in one line). spawn returns the thread id immediately, and bb wakes you when that thread ends its turn: end your turn instead of polling. Review loop: spawn contribute and read its report when woken; then spawn review with worker set to the contribute thread id. The reviewer sends defects to that worker and reports to you only at the end: CLEAN, or ESCALATE. Ignore wake-ups from the worker's fix rounds while its reviewer runs. Read bb thread output <id> before using a report. A spawned explore may spawn explore; a spawned contribute may spawn explore or contribute; their children may not spawn. Spawning through this tool is authorized for the roles it allows. The prompt generator role may call spawn with name explore only. " +
         CHAIN_MOVE,
     presentation: {
       label: { pending: "Spawning agent", completed: "Spawned agent" },

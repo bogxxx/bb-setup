@@ -29,10 +29,11 @@ describe("procedure: the orchestrator may make a simple change itself", () => {
 });
 
 describe("procedure: the regular role", () => {
-  test("regular no longer invites any agent and says spawn refuses it", () => {
+  test("regular allows working directly or using spawn with no restrictions", () => {
     const text = procedure(CLAUDE, "regular");
-    expect(text).not.toContain("any agents");
-    expect(text).toContain("it refuses a regular thread");
+    expect(text).toContain("use spawn");
+    expect(text).toContain("no restrictions");
+    expect(text).not.toContain("refuses a regular thread");
   });
 });
 
