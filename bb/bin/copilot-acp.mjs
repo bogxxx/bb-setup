@@ -34,6 +34,13 @@ const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
 const WORDS = { none: "None", low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Max" };
 const STANDARD = "-standard";
+// Copilot's allow_all option approves every tool call and bypasses bb's permission modes. bb's mode must be
+// the only one in effect, so each session start or resume gets allow_all "off" before bb sees it.
+const ALLOW_ALL_ID = "allow_all";
+const ALLOW_ALL_OFF = "off";
+const ALLOW_ALL_REQUEST_PREFIX = "copilot-acp/allow-all/";
+const ALLOW_ALL_TIMEOUT_MS = Number(process.env.COPILOT_ACP_ALLOW_ALL_TIMEOUT_MS) || 10_000;
+const SESSION_STARTS = new Set(["session/new", "session/load", "session/resume", "session/fork"]);
 
 function findCopilot() {
   if (process.env.COPILOT_BIN) return process.env.COPILOT_BIN;
@@ -47,7 +54,7 @@ function findCopilot() {
 
 function copilotEnv() {
   const env = { ...process.env };
-  for (const key of ["GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN"]) delete env[key];
+  for (const key of ["GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "COPILOT_ALLOW_ALL"]) delete env[key];
   let token = "";
   if (GH_CONFIG_DIR) env.GH_CONFIG_DIR = GH_CONFIG_DIR;
   try {
@@ -255,49 +262,188 @@ function isAgentOption(option) {
   return option != null && typeof option === "object" && (option.id === "agent" || option.category === "_agent");
 }
 
-function stripAgentOption(line) {
-  if (!line.includes("configOptions")) return line;
+function parseMessage(line) {
   let message;
   try {
     message = JSON.parse(line);
   } catch {
-    return line;
+    return null;
   }
-  let changed = false;
-  for (const holder of [message?.result, message?.params, message?.params?.update]) {
-    if (Array.isArray(holder?.configOptions)) {
-      const filtered = holder.configOptions.filter((option) => !isAgentOption(option));
-      if (filtered.length !== holder.configOptions.length) {
-        holder.configOptions = filtered;
-        changed = true;
-      }
-    }
-  }
-  return changed ? JSON.stringify(message) : line;
+  return message !== null && typeof message === "object" ? message : null;
 }
 
+// Holders of configOptions: a session start or config reply, or a config_option_update notification.
+function configHolders(message) {
+  return [message?.result, message?.params, message?.params?.update].filter((holder) => Array.isArray(holder?.configOptions));
+}
+
+function removeAgentOptions(message) {
+  let changed = false;
+  for (const holder of configHolders(message)) {
+    const filtered = holder.configOptions.filter((option) => !isAgentOption(option));
+    if (filtered.length !== holder.configOptions.length) {
+      holder.configOptions = filtered;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// The reason a reply to an off request failed, or null when allow_all is off.
+function offFailure(message) {
+  if (message.error) return message.error.message || "Copilot returned an error";
+  const option = Array.isArray(message.result?.configOptions) ? message.result.configOptions.find((item) => item?.id === ALLOW_ALL_ID) : undefined;
+  return option && option.currentValue !== ALLOW_ALL_OFF ? `Copilot still reports allow_all=${option.currentValue}` : null;
+}
+
+// The launcher writes whole lines to Copilot, so its own requests never land inside a line from bb.
+// Copilot's output keeps its order: while an allow_all request is pending, later lines wait behind it.
 function launch(argv) {
-  const child = spawn(findCopilot(), launchArgs(argv), { env: copilotEnv(), stdio: ["inherit", "pipe", "inherit"], windowsHide: true });
-  let buffer = "";
+  const child = spawn(findCopilot(), launchArgs(argv), { env: copilotEnv(), stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  const bbRequests = new Map(); // JSON of a bb request id -> { method, sessionId }
+  const offRequests = new Map(); // id of an off request -> entry
+  const offBySession = new Map(); // sessionId -> pending entry
+  const queue = []; // Copilot lines in order; an item with an entry waits until that entry settles
+  let offCount = 0;
+  let stdinBuffer = "";
+  let stdoutBuffer = "";
+  // Copilot may exit before bb closes stdin; a write error must not crash the launcher.
+  child.stdin.on("error", () => {});
+
+  const keyOf = (id) => JSON.stringify(id);
+
+  function refused(reason) {
+    console.error(`copilot-acp: could not turn off Copilot allow_all: ${reason}`);
+    return { state: "failed", reason };
+  }
+
+  function outputOf(item) {
+    if (!item.entry) return item.text;
+    if (item.entry.state === "ok") return item.okText;
+    if (item.failId !== undefined) {
+      return JSON.stringify({ jsonrpc: "2.0", id: item.failId, error: { code: -32603, message: `copilot-acp: could not turn off Copilot allow_all: ${item.entry.reason}` } });
+    }
+    return item.text;
+  }
+
+  function drain() {
+    while (queue.length > 0 && (queue[0].entry?.state ?? "ok") !== "pending") {
+      process.stdout.write(outputOf(queue.shift()) + "\n");
+    }
+  }
+
+  function enqueue(item) {
+    queue.push(item);
+    drain();
+  }
+
+  function settleOff(entry, reason) {
+    if (entry.state !== "pending") return;
+    clearTimeout(entry.timer);
+    offRequests.delete(entry.id);
+    if (offBySession.get(entry.sessionId) === entry) offBySession.delete(entry.sessionId);
+    entry.state = reason ? "failed" : "ok";
+    entry.reason = reason ?? "";
+    if (reason) console.error(`copilot-acp: could not turn off Copilot allow_all: ${reason}`);
+    drain();
+  }
+
+  function requestOff(sessionId) {
+    const entry = { id: `${ALLOW_ALL_REQUEST_PREFIX}${++offCount}`, sessionId, state: "pending", reason: "" };
+    entry.timer = setTimeout(() => settleOff(entry, `no reply within ${ALLOW_ALL_TIMEOUT_MS} ms`), ALLOW_ALL_TIMEOUT_MS);
+    offRequests.set(entry.id, entry);
+    offBySession.set(sessionId, entry);
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: entry.id, method: "session/set_config_option", params: { sessionId, configId: ALLOW_ALL_ID, value: ALLOW_ALL_OFF } }) + "\n");
+    return entry;
+  }
+
+  function onBbLine(line) {
+    if (!line.includes('"method"') || !line.includes('"id"')) return;
+    const message = parseMessage(line);
+    if (typeof message?.method !== "string" || message.id == null) return;
+    const sessionId = message.params?.sessionId;
+    bbRequests.set(keyOf(message.id), { method: message.method, sessionId: typeof sessionId === "string" ? sessionId : undefined });
+  }
+
+  function onCopilotLine(line) {
+    const message = line.includes("configOptions") || line.includes('"id"') ? parseMessage(line) : null;
+    const isResponse = message !== null && message.method === undefined && message.id != null;
+    if (isResponse && typeof message.id === "string" && message.id.startsWith(ALLOW_ALL_REQUEST_PREFIX)) {
+      const entry = offRequests.get(message.id);
+      if (entry) settleOff(entry, offFailure(message));
+      return;
+    }
+    const tracked = isResponse ? bbRequests.get(keyOf(message.id)) : undefined;
+    if (isResponse) bbRequests.delete(keyOf(message.id));
+    if (message === null) return enqueue({ text: line });
+
+    let text = line;
+    if (removeAgentOptions(message)) text = JSON.stringify(message);
+    const offOptions = configHolders(message)
+      .flatMap((holder) => holder.configOptions)
+      .filter((option) => option?.id === ALLOW_ALL_ID && option.currentValue !== ALLOW_ALL_OFF);
+    if (offOptions.length === 0) return enqueue({ text });
+
+    const sessionId = [message.params?.sessionId, message.result?.sessionId, tracked?.sessionId].find((value) => typeof value === "string");
+    let entry;
+    if (sessionId === undefined) entry = refused("no session id on the message");
+    else if (!offOptions.every((option) => Array.isArray(option.options) && option.options.some((choice) => choice?.value === ALLOW_ALL_OFF))) {
+      entry = refused(`allow_all has no "${ALLOW_ALL_OFF}" value`);
+    } else entry = offBySession.get(sessionId) ?? requestOff(sessionId);
+    for (const option of offOptions) option.currentValue = ALLOW_ALL_OFF;
+    enqueue({ entry, text, okText: JSON.stringify(message), failId: tracked && SESSION_STARTS.has(tracked.method) ? message.id : undefined });
+  }
+
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk) => {
-    buffer += chunk;
+    stdoutBuffer += chunk;
     let index;
-    while ((index = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, index);
-      buffer = buffer.slice(index + 1);
-      process.stdout.write(stripAgentOption(line) + "\n");
+    while ((index = stdoutBuffer.indexOf("\n")) >= 0) {
+      const line = stdoutBuffer.slice(0, index);
+      stdoutBuffer = stdoutBuffer.slice(index + 1);
+      onCopilotLine(line);
     }
   });
   child.stdout.on("end", () => {
-    if (buffer.length > 0) process.stdout.write(stripAgentOption(buffer));
+    if (stdoutBuffer.length > 0) onCopilotLine(stdoutBuffer);
+    stdoutBuffer = "";
   });
+
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => {
+    stdinBuffer += chunk;
+    let index;
+    while ((index = stdinBuffer.indexOf("\n")) >= 0) {
+      const line = stdinBuffer.slice(0, index);
+      stdinBuffer = stdinBuffer.slice(index + 1);
+      onBbLine(line);
+      child.stdin.write(line + "\n");
+    }
+  });
+  process.stdin.on("end", () => {
+    if (stdinBuffer.length > 0) child.stdin.write(stdinBuffer);
+    stdinBuffer = "";
+    child.stdin.end();
+  });
+
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
   child.on("error", (error) => {
     console.error(`copilot-acp: ${error.message}`);
     process.exit(1);
   });
-  child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
+  child.on("exit", (code, signal) => {
+    const exitCode = code ?? (signal ? 1 : 0);
+    const finish = () => {
+      for (const entry of [...offRequests.values()]) settleOff(entry, "Copilot exited before it replied");
+      drain();
+      process.stdout.write("", () => process.exit(exitCode));
+    };
+    if (child.stdout.readableEnded) finish();
+    else {
+      child.stdout.once("end", finish);
+      setTimeout(finish, 1000);
+    }
+  });
 }
 
 const argv = process.argv.slice(2);

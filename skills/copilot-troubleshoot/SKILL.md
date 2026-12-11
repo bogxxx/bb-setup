@@ -203,6 +203,23 @@ Dead ends, so nobody retries them:
 - Windows: not done yet. The same idea (local forwarder, loopback server URL) should apply, but no Windows steps are verified here.
 - `predator` and `IAV-P-STD02-1` probably need the same fix. Not yet checked on either.
 
+## 7. New or resumed session fails: "could not turn off Copilot allow_all"
+
+Symptom: a Copilot thread fails to start or resume with `copilot-acp: could not turn off Copilot allow_all: <reason>`. The launcher turns `allow_all` off before bb sees a session (see `docs/custom-bb-server.md`, 2026-12-11). It fails the session instead of letting Copilot run with `allow_all` on. The reasons:
+
+- `allow_all has no "off" value`: the Copilot CLI changed the choices for `allow_all`. Look at the choices with the probe below and change `ALLOW_ALL_OFF` in `bb/bin/copilot-acp.mjs` to match.
+- `Copilot returned an error` or `refused`: Copilot rejected the `session/set_config_option` request. Check the Copilot version and its log.
+- `no reply within 10000 ms`: Copilot did not answer. Check that the CLI starts (check 1).
+- `Copilot exited before it replied`: Copilot exited. Check its log.
+
+Probe, read-only and with no model call. It prints the `allow_all` choices that Copilot reports on a new session:
+
+```sh
+( printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' '{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}'; sleep 15 ) | copilot --acp 2>/dev/null | grep -o '"id":"allow_all".\{0,400\}'
+```
+
+Expected: `"id":"allow_all"` followed by its `currentValue` and an `options` list that includes `"value":"off"`. If the output is an error such as `403 unauthorized`, the host's Copilot cannot start sessions (oracle is like this); run the probe on a host where Copilot works. On Windows, run the same steps with `copilot.exe` in PowerShell, which needs its own quoting.
+
 ## Logs
 
 Copilot process logs are in `~/.copilot/logs/process-*.log`. Newest first: `ls -t ~/.copilot/logs/ | head`.

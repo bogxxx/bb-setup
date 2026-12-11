@@ -199,7 +199,7 @@ What changed, applied by [`patches/copilot-picker-options/apply.py`](../patches/
 - **`ModelReasoningMenu` chunk:** the list base class drops `min-h-0`. The height class is ``ce=K?`min-h-32`:`min-h-0 max-h-64` ``, where `K` is the mobile flag (`(max-width: 767px)`). Desktop gets the same classes as before. Phones get `min-h-32` (8rem, present in the precompiled `index-B6Ht5cU3.css`) and `flex-1`. Writing `min-h-[8rem]` would not work, because the CSS is precompiled.
 - **Cache bust:** all 154 `*-pickerfix1.js` chunks are copied to `*-pickerfix2.js`, the references in the copies and in `index.html` are renamed, and `package.json` gets the `pickerfix2` version so open clients reload. The pickerfix1 files are kept for tabs still open on the old build.
 
-Interaction with `af5475b` ("Hide Copilot CLI Agent picker in copilot-acp while keeping agent files"): oracle's `~/.local/bin/copilot-acp` links to `bb/bin/copilot-acp`, the launcher that commit changes. That launcher strips `agent`/`_agent` `configOptions` from Copilot's ACP output, which is a second layer. The two do not conflict. The launcher layer covers only `agent`. The provider-acp filter also covers `permissions` and `allow_all`, and the selection-sending path. The patch does not change the launcher.
+Interaction with `af5475b` ("Hide Copilot CLI Agent picker in copilot-acp while keeping agent files"): oracle's `~/.local/bin/copilot-acp` links to `bb/bin/copilot-acp`, the launcher that commit changes. That launcher strips `agent`/`_agent` `configOptions` from Copilot's ACP output, which is a second layer. The two do not conflict. The launcher also turns `allow_all` off for each session (see the 2026-12-11 section below). The provider-acp filter covers `permissions` and `allow_all` in the picker and the selection-sending path. The patch does not change the launcher.
 
 Procedure, run on oracle:
 1. `cp -a` the running version to `app-versions/.0.51.0-custom-d410f427-picker-fix2.tmp`, run `apply.py` on it, and `mv` it to `app-versions/0.51.0-custom-d410f427-picker-fix2`. `apply.py` checks each match count before it writes, runs `node --check` on the output, and is idempotent (a second run reports "already applied").
@@ -208,7 +208,7 @@ Procedure, run on oracle:
 Database check before the switch (read-only, `bb.db`, no writes):
 - `allow_all` was `on` in 88 `thread/extensionState/updated` snapshots across 31 Copilot threads (22 live, 9 archived; 2026-11-04 to 2026-12-03). The snapshots reflect Copilot's live state. No stored record shows BB sending `allow_all` as a saved selection. The 10 stored `client/turn/requested` events that mention `set_config_option` are not selection records. The `set_config_option` hits that mention `allow_all` are agent tool-call text, for example a manual experiment script in thread `thr_e6p5db2vpv` (2026-11-04). Whether BB ever sent `allow_all` cannot be settled from the DB, because the ACP RPCs are not logged.
 - `agent` values (`worker`, `reviewer`, `orchestrator`, `explorer`, `planner`) appear in snapshots and are not covered by this decision beyond the filter. Role delivery uses the prepended agent body, not this option.
-- Open question from the plan: a Copilot session that resumes with `allow_all=on` may come back that way. The filter in `isUserSelectableSessionOption` does not force it off; a follow-up could set it `off` at session setup.
+- Open question from the plan: a Copilot session that resumes with `allow_all=on` may come back that way. The filter in `isUserSelectableSessionOption` does not force it off. Closed by the launcher change in the 2026-12-11 section below.
 
 Verification (2026-12-11, after the switch):
 
@@ -232,5 +232,38 @@ Verification (2026-12-11, after the switch):
 Follow-ups:
 - Port to fork `custom-0.51.0` (`isUserSelectableSessionOption` and `ModelReasoningMenu`) so the next rebuild keeps this. A rebuild from the fork or the 0.52.0 upgrade drops the patch.
 - Decide whether to hide Copilot's Mode footer, which still offers `autopilot`. Left as is at the user's request.
-- Decide whether a resumed Copilot session should have `allow_all` forced `off`.
+- Closed 2026-12-11: a resumed or new Copilot session has `allow_all` forced `off` by the launcher (see the section below).
 - Copilot threads already running keep the old code until their session restarts.
+
+## Copilot allow_all forced off by copilot-acp (2026-12-11)
+
+Goal: bb's permission mode is the only one in effect in every GitHub Copilot session bb starts or resumes (`acp-github-copilot-cli` and `acp-github-copilot-sopra`). Copilot's own `allow_all` option approves every tool call, and a session can come back with it on, for example after the user typed `/allow-all` or after a resume.
+
+Mechanism, all in [`bb/bin/copilot-acp.mjs`](../bb/bin/copilot-acp.mjs). Both providers run this launcher: `copilot-acp-sopra` runs the `copilot-acp` next to it.
+- `COPILOT_ALLOW_ALL` is removed from Copilot's environment, next to the token variables.
+- Lines from bb go to Copilot whole, so the launcher's own requests never land inside a bb line.
+- When a Copilot reply to a session start or resume (`session/new`, `load`, `resume`, `fork`), a `session/set_config_option` reply, or a `config_option_update` notification has `allow_all` with a current value other than `off`, the launcher sends Copilot `session/set_config_option` with `value: "off"`. The request id is a string with the prefix `copilot-acp/allow-all/`, so it cannot collide with bb's ids. The reply to it is never forwarded to bb.
+- Copilot's output is held, in order, until the off request is answered. bb therefore never sees the session as ready with `allow_all` on, and the rewritten line shows `off`. The stored `thread/extensionState/updated` snapshots show `off` too.
+- Fail closed, for a session start: the launcher returns a JSON-RPC error with bb's id, `copilot-acp: could not turn off Copilot allow_all: <reason>`. The reasons are a Copilot error reply, no reply within 10 s, the option having no `off` choice, or Copilot exiting first. For a notification it forwards the line unchanged and writes the reason to stderr.
+- The agent option is still removed, as before. `--print-args` is unchanged.
+
+Not covered: a `/allow-all` typed into a prompt can let one tool call run before the off request lands. Blocking such prompts, and the `permissions.disableBypassPermissionsMode` setting, are out of scope.
+
+Copilot versions: oracle has Copilot CLI 1.0.115 and the Old AkerBP VM has 1.0.124. The string-id request was checked on 1.0.124 only; see the verification table. A Copilot version without an `off` choice for `allow_all` makes every session start fail, by design. The troubleshoot skill has the probe.
+
+Tests: [`scripts/test_copilot_acp.mjs`](../scripts/test_copilot_acp.mjs), run with `node --test scripts/test_copilot_acp.mjs`. They start the real launcher against [`scripts/fixtures/fake-copilot.mjs`](../scripts/fixtures/fake-copilot.mjs), which answers the ACP calls and logs every line. Eighteen tests cover on/off/auto on new and load, the already-off byte-for-byte case, a later turn-on, queued output order, a request that must not split a bb line, each failure path, agent stripping, `--print-args`, stdin close, and the environment.
+
+Rollout: commit `<pending>` on `main`. Copilot sessions that are already running keep the old launcher until they restart, which is when they start or resume. Machines pick it up at their next `git pull` of bb-setup: macOS and Linux link `~/.local/bin/copilot-acp` into the repo, and Windows runs the repo file through `copilot-acp.cmd`.
+
+Verification (2026-12-11):
+
+| Check | Result |
+|---|---|
+| `node --check bb/bin/copilot-acp.mjs`; `--print-args --model claude-opus-5.5-high` | Passed on oracle. Output identical to the output from before the change. |
+| `node --test scripts/test_copilot_acp.mjs` on oracle (Linux, Node v26.0.0) | 18 of 18 pass. Against the pre-change launcher, 11 fail, so the tests detect the old behaviour. |
+| String ids accepted by Copilot CLI 1.0.124 (Old AkerBP VM, Windows) | Yes. The new launcher, driven with `initialize`, `session/new`, `session/set_config_option` on `allow_all` = `on`, then the same tests: the reply to the set request showed `allow_all=off`, notifications showed `off`, no stderr, and no `copilot-acp/` id reached the driver. The original launcher, same driver, showed `on` in the same position. |
+| Fresh session on the VM | Copilot reports `allow_all=off` by default, with values `off`, `auto`, `on`. |
+| Resumed session: `session/load` with `allow_all=on` | Not checked with a probe. `session/load` of a probe session that was only configured, in a separate process, returned `Resource not found`. The check uses a live bb thread instead. |
+| Test thread in Manual mode asks for approval, VM | Pending, see the next commit. |
+| Resumed bb thread with `allow_all=on` asks for approval, VM | Pending, see the next commit. |
+| Every host updated | Pending, see the next commit. |
