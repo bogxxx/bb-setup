@@ -54,7 +54,9 @@ function findCopilot() {
 
 function copilotEnv() {
   const env = { ...process.env };
-  for (const key of ["GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "COPILOT_ALLOW_ALL"]) delete env[key];
+  // Windows environment names are case-insensitive, so match on the upper-cased name.
+  const dropped = new Set(["GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "COPILOT_ALLOW_ALL"]);
+  for (const key of Object.keys(env)) if (dropped.has(key.toUpperCase())) delete env[key];
   let token = "";
   if (GH_CONFIG_DIR) env.GH_CONFIG_DIR = GH_CONFIG_DIR;
   try {
@@ -298,8 +300,15 @@ function offFailure(message) {
 
 // The launcher writes whole lines to Copilot, so its own requests never land inside a line from bb.
 // Copilot's output keeps its order: while an allow_all request is pending, later lines wait behind it.
+// A .mjs COPILOT_BIN (the test fake) runs through node, because Windows cannot execute it directly.
+function copilotCommand(args) {
+  const copilot = findCopilot();
+  return copilot.endsWith(".mjs") ? [process.execPath, [copilot, ...args]] : [copilot, args];
+}
+
 function launch(argv) {
-  const child = spawn(findCopilot(), launchArgs(argv), { env: copilotEnv(), stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  const [command, commandArgs] = copilotCommand(launchArgs(argv));
+  const child = spawn(command, commandArgs, { env: copilotEnv(), stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
   const bbRequests = new Map(); // JSON of a bb request id -> { method, sessionId }
   const offRequests = new Map(); // id of an off request -> entry
   const offBySession = new Map(); // sessionId -> pending entry
@@ -309,6 +318,11 @@ function launch(argv) {
   let stdoutBuffer = "";
   // Copilot may exit before bb closes stdin; a write error must not crash the launcher.
   child.stdin.on("error", () => {});
+  // bb closed its read end of our stdout: stop Copilot and exit, instead of crashing on EPIPE.
+  process.stdout.on("error", () => {
+    child.kill();
+    process.exit(1);
+  });
 
   const keyOf = (id) => JSON.stringify(id);
 
@@ -433,15 +447,21 @@ function launch(argv) {
   });
   child.on("exit", (code, signal) => {
     const exitCode = code ?? (signal ? 1 : 0);
+    let finished = false;
+    let fallback;
     const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(fallback);
       for (const entry of [...offRequests.values()]) settleOff(entry, "Copilot exited before it replied");
       drain();
+      if (process.stdout.destroyed || process.stdout.writableEnded) process.exit(exitCode);
       process.stdout.write("", () => process.exit(exitCode));
     };
     if (child.stdout.readableEnded) finish();
     else {
       child.stdout.once("end", finish);
-      setTimeout(finish, 1000);
+      fallback = setTimeout(finish, 1000);
     }
   });
 }

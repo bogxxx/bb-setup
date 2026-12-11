@@ -8,7 +8,8 @@
 //   FAKE_OFF_DELAY_MS       delay before answering an allow_all set_config_option
 //   FAKE_EXIT_CODE          exit code when stdin closes (default 0)
 //   FAKE_OMIT_AGENT         leave the agent option out of configOptions
-// fake/emit {line} writes the raw line, so a test can send any notification through the launcher.
+// fake/emit {line, split?} writes the raw line, so a test can send any notification through the launcher.
+// fake/exit {code} exits at once without replying.
 import { appendFileSync } from "node:fs";
 
 const env = process.env;
@@ -61,15 +62,29 @@ function handle(line) {
       }, offDelay);
       return;
     }
-    case "fake/emit":
-      write(message.params.line);
-      return reply(message.id, null);
+    case "fake/emit": {
+      // With split, the line is written in two chunks 30 ms apart, so a test can cut it anywhere.
+      const { line, split } = message.params;
+      if (split === undefined) {
+        write(line);
+        return reply(message.id, null);
+      }
+      process.stdout.write(line.slice(0, split));
+      setTimeout(() => {
+        record({ out: line });
+        process.stdout.write(line.slice(split) + "\n");
+        reply(message.id, null);
+      }, 30);
+      return;
+    }
+    case "fake/exit":
+      process.exit(Number(message.params?.code ?? 0));
     default:
       if (message.id !== undefined) reply(message.id, null);
   }
 }
 
-record({ env: { COPILOT_ALLOW_ALL: env.COPILOT_ALLOW_ALL ?? null } });
+record({ allowAllVars: Object.keys(env).filter((key) => /^copilot_allow_all$/i.test(key)) });
 let buffer = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
