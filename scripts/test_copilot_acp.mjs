@@ -12,6 +12,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const launcher = join(here, "..", "bb", "bin", "copilot-acp.mjs");
 const fake = join(here, "fixtures", "fake-copilot.mjs");
 
+// The fake Copilot is a POSIX executable, so the tests that run it are skipped on Windows.
+const fakeTest = process.platform === "win32" ? test.skip : test;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const parse = (line) => {
   try {
@@ -85,7 +88,7 @@ function startLauncher(t, fakeEnv = {}, launcherEnv = {}) {
   };
 }
 
-test("session/new with allow_all on is answered with allow_all off", async (t) => {
+fakeTest("session/new with allow_all on is answered with allow_all off", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "on" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   const response = await run.reply(1);
@@ -99,7 +102,7 @@ test("session/new with allow_all on is answered with allow_all off", async (t) =
 });
 
 for (const value of ["on", "auto", "off"]) {
-  test(`session/load with allow_all ${value} is answered with allow_all off`, async (t) => {
+  fakeTest(`session/load with allow_all ${value} is answered with allow_all off`, async (t) => {
     const run = startLauncher(t, { FAKE_ALLOW_ALL: value });
     run.write(rpc(1, "session/load", { sessionId: "sess-old", cwd: "/", mcpServers: [] }));
     const response = await run.reply(1);
@@ -114,7 +117,7 @@ for (const value of ["on", "auto", "off"]) {
   });
 }
 
-test("allow_all already off: no request, and the line reaches bb byte for byte", async (t) => {
+fakeTest("allow_all already off: no request, and the line reaches bb byte for byte", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "off", FAKE_OMIT_AGENT: "1" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   await run.reply(1);
@@ -123,7 +126,7 @@ test("allow_all already off: no request, and the line reaches bb byte for byte",
   assert.equal(run.out[0], sent);
 });
 
-test("a later config_option_update with allow_all on is turned off and rewritten", async (t) => {
+fakeTest("a later config_option_update with allow_all on is turned off and rewritten", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "off" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   await run.reply(1);
@@ -140,7 +143,7 @@ test("a later config_option_update with allow_all on is turned off and rewritten
   assert.ok(run.out.every((line) => !line.includes("copilot-acp/allow-all/")));
 });
 
-test("output queued behind a pending allow_all request keeps its order", async (t) => {
+fakeTest("output queued behind a pending allow_all request keeps its order", async (t) => {
   const queued = { jsonrpc: "2.0", method: "session/update", params: { sessionId: "sess-new", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "queued" } } } };
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "on", FAKE_AFTER_NEW: JSON.stringify([JSON.stringify(queued)]), FAKE_OFF_DELAY_MS: "200" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
@@ -150,7 +153,7 @@ test("output queued behind a pending allow_all request keeps its order", async (
   assert.equal(parse(run.out[1]).params.update.content.text, "queued");
 });
 
-test("the off request never lands inside a line from bb", async (t) => {
+fakeTest("the off request never lands inside a line from bb", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "on", FAKE_OFF_DELAY_MS: "300" });
   const second = rpc(2, "fake/emit", { line: "hello" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
@@ -166,7 +169,7 @@ test("the off request never lands inside a line from bb", async (t) => {
   assert.equal(received[2], second.slice(0, -1));
 });
 
-test("two lines from bb in one chunk reach Copilot as two lines", async (t) => {
+fakeTest("two lines from bb in one chunk reach Copilot as two lines", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "off" });
   const first = rpc(1, "session/new", { cwd: "/", mcpServers: [] });
   const second = rpc(2, "fake/emit", { line: "x" });
@@ -175,7 +178,7 @@ test("two lines from bb in one chunk reach Copilot as two lines", async (t) => {
   assert.deepEqual(run.received(), [first.slice(0, -1), second.slice(0, -1)]);
 });
 
-test("a refused allow_all request fails the session start with a JSON-RPC error", async (t) => {
+fakeTest("a refused allow_all request fails the session start with a JSON-RPC error", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "on", FAKE_OFF_MODE: "error" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   const response = await run.reply(1);
@@ -185,14 +188,14 @@ test("a refused allow_all request fails the session start with a JSON-RPC error"
   assert.match(run.err.join(""), /could not turn off Copilot allow_all/);
 });
 
-test("no reply to the allow_all request fails the session start after the timeout", async (t) => {
+fakeTest("no reply to the allow_all request fails the session start after the timeout", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "on", FAKE_OFF_MODE: "silent" }, { COPILOT_ACP_ALLOW_ALL_TIMEOUT_MS: "200" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   const response = await run.reply(1);
   assert.match(response.error.message, /no reply within 200 ms/);
 });
 
-test("an allow_all option without an off choice fails the session start and sends nothing", async (t) => {
+fakeTest("an allow_all option without an off choice fails the session start and sends nothing", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "on", FAKE_ALLOW_ALL_VALUES: JSON.stringify(["on", "auto"]) });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   const response = await run.reply(1);
@@ -200,7 +203,7 @@ test("an allow_all option without an off choice fails the session start and send
   assert.equal(run.setConfigRequests().length, 0);
 });
 
-test("a notification that cannot be turned off is forwarded unchanged, with the reason on stderr", async (t) => {
+fakeTest("a notification that cannot be turned off is forwarded unchanged, with the reason on stderr", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "off", FAKE_OFF_MODE: "error" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   await run.reply(1);
@@ -211,7 +214,7 @@ test("a notification that cannot be turned off is forwarded unchanged, with the 
   await until(() => /could not turn off Copilot allow_all/.test(run.err.join("")), "the stderr reason");
 });
 
-test("the agent option is still removed from session replies", async (t) => {
+fakeTest("the agent option is still removed from session replies", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "off" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   const response = await run.reply(1);
@@ -224,7 +227,7 @@ test("--print-args output is unchanged", () => {
   assert.equal(result.stdout, '["--acp","--model","claude-opus-5.5","--reasoning-effort","high","--context","long_context"]\n');
 });
 
-test("closing bb's stdin closes Copilot's stdin and exits with Copilot's exit code", async (t) => {
+fakeTest("closing bb's stdin closes Copilot's stdin and exits with Copilot's exit code", async (t) => {
   const run = startLauncher(t, { FAKE_EXIT_CODE: "3" });
   run.write(rpc(1, "initialize", { protocolVersion: 1, clientCapabilities: {} }));
   await run.reply(1);
@@ -232,14 +235,14 @@ test("closing bb's stdin closes Copilot's stdin and exits with Copilot's exit co
   assert.equal(await run.exited, 3);
 });
 
-test("COPILOT_ALLOW_ALL is not passed to Copilot", async (t) => {
+fakeTest("COPILOT_ALLOW_ALL is not passed to Copilot", async (t) => {
   const run = startLauncher(t, {}, { COPILOT_ALLOW_ALL: "1" });
   run.write(rpc(1, "initialize", { protocolVersion: 1, clientCapabilities: {} }));
   await run.reply(1);
   assert.deepEqual(run.log().find((entry) => entry.env)?.env, { COPILOT_ALLOW_ALL: null });
 });
 
-test("Copilot exiting while an allow_all request is pending fails the session start", async (t) => {
+fakeTest("Copilot exiting while an allow_all request is pending fails the session start", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "on", FAKE_OFF_MODE: "exit" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   const response = await run.reply(1);
