@@ -126,7 +126,7 @@ function spawnedFromMetadata(metadata: Record<string, unknown>): SpawnedRecord |
 
 /** An agent file: the folder under the user's home and the file's name there. */
 interface AgentRef {
-  dir: ".claude" | ".cursor";
+  dir: ".claude" | ".cursor" | ".copilot";
   name: string;
 }
 
@@ -169,8 +169,8 @@ export const ANTIGRAVITY_GEMINI_FALLBACK = "gemini-3.8-flash";
 // Reviewers by id. Fallback order is per worker provider in REVIEW_ORDER.
 export const REVIEWERS: Record<string, SpawnSpec> = {
   gemini: { providerId: "acp-antigravity", model: "gemini-4-neon", reasoningLevel: "medium" },
-  "copilot-opus": { providerId: "acp-github-copilot-cli", model: "claude-opus-5.5-medium", reasoningLevel: "medium", sessionOptions: { agent: "reviewer" } },
-  "copilot-sol": { providerId: "acp-github-copilot-cli", model: "gpt-6.1-sol-medium", reasoningLevel: "medium", sessionOptions: { agent: "reviewer" } },
+  "copilot-opus": { providerId: "acp-github-copilot-cli", model: "claude-opus-5.5-medium", reasoningLevel: "medium", agent: { dir: ".copilot", name: "reviewer.agent.md" } },
+  "copilot-sol": { providerId: "acp-github-copilot-cli", model: "gpt-6.1-sol-medium", reasoningLevel: "medium", agent: { dir: ".copilot", name: "reviewer.agent.md" } },
   "gemini-alt": { providerId: "acp-antigravity", model: ANTIGRAVITY_GEMINI_FALLBACK, reasoningLevel: "medium" },
   "claude-opus": { providerId: "claude-code", model: "claude-opus-5-5", reasoningLevel: "medium" },
   codex: { providerId: "codex", model: "gpt-6.1-sol", reasoningLevel: "medium" },
@@ -302,9 +302,9 @@ export function spawnSpec(parentProviderId: string, name: Exclude<SpawnName, "re
   }
   if (COPILOT_PROVIDERS.has(parentProviderId)) {
     const copilot = {
-      explore: { model: "claude-haiku-5.5-medium", reasoningLevel: "medium", sessionOptions: { agent: "explorer" } },
-      contribute: { model: "gemini-4-neon-medium", reasoningLevel: "medium", sessionOptions: { agent: "worker" } },
-      plan: { model: "claude-opus-5.5-medium", reasoningLevel: "medium", sessionOptions: { agent: "planner" } },
+      explore: { model: "claude-haiku-5.5-medium", reasoningLevel: "medium", agent: { dir: ".copilot" as const, name: "explorer.agent.md" } },
+      contribute: { model: "gemini-4-neon-medium", reasoningLevel: "medium", agent: { dir: ".copilot" as const, name: "worker.agent.md" } },
+      plan: { model: "claude-opus-5.5-medium", reasoningLevel: "medium", agent: { dir: ".copilot" as const, name: "planner.agent.md" } },
     }[name];
     return { providerId: parentProviderId, ...copilot };
   }

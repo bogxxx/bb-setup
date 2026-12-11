@@ -12,6 +12,7 @@ const repo = path.resolve(here, "../../..");
 const SOURCES = [
   ["claude/agents", ".claude/agents", ["explorer.md", "planner.md", "worker.md"]],
   ["cursor/agents", ".cursor/agents", ["cantrip-explore.md", "cantrip-implement.md", "cantrip-plan.md", "cantrip-review.md"]],
+  ["copilot/agents", ".copilot/agents", ["explorer.agent.md", "planner.agent.md", "worker.agent.md", "reviewer.agent.md"]],
 ];
 
 const entries = [];
