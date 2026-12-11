@@ -1,18 +1,20 @@
 # Custom bb server build on oracle
 
-The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.51.0-custom-d410f427-ctx-copilot`. That directory is `0.51.0-custom-d410f427-ctx-suffix` plus one picker change: Copilot `-standard` model ids share a context control with the long-window id. The Copilot launcher reads `maxPromptTokens` (the old field was `contextMax`).
+The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.51.0-custom-d410f427-picker-fix` (package version `0.51.0+d410f427.pickerfix1`).
+
+`app-versions/0.51.0-custom-d410f427-ctx-copilot` is `0.51.0-custom-d410f427-ctx-suffix` plus one picker change: Copilot `-standard` model ids share a context control with the long-window id. The Copilot launcher reads `maxPromptTokens` (the old field was `contextMax`).
 
 | | |
 |---|---|
-| Running | `app-versions/0.51.0-custom-d410f427-ctx-copilot` (ctx-suffix, with Copilot context sizes grouped in the picker). |
-| Rollback targets | `0.51.0-custom-d410f427-ctx-suffix` (previous running build). Then `0.51.0` (stock npm `bb-app` 0.51.0), `0.51.0-custom-d410f427-ctx-meter`, `0.51.0-custom-d410f427-ctx`, `0.51.0-custom-d410f427`. Older: `app-versions/0.50.1+copilot-mcp-warn` (previous live build: 0.50.1 + sidebar fixes + Copilot warning fix; still has acp-cursor), `0.50.1-sidebar-nesting-9`, `0.50.1-sidebar-nesting-8`, `0.50.1` (stock 0.50.1). Switch back with `scripts/switch-bb-app-version.sh <name>`. A pre-switch backup (bb.db copy, plugin DB snapshots, unit file) is in `~/backups/bb-upgrade-0.51.0-20261209T012310Z/`. |
+| Running | `app-versions/0.51.0-custom-d410f427-picker-fix` (package version `0.51.0+d410f427.pickerfix1`). |
+| Rollback targets | `0.51.0-custom-d410f427-ctx-hold` (previous running build). Then `0.51.0-custom-d410f427-ctx-suffix`, `0.51.0` (stock npm `bb-app` 0.51.0), `0.51.0-custom-d410f427-ctx-meter`, `0.51.0-custom-d410f427-ctx`, `0.51.0-custom-d410f427`. Older: `app-versions/0.50.1+copilot-mcp-warn` (previous live build: 0.50.1 + sidebar fixes + Copilot warning fix; still has acp-cursor), `0.50.1-sidebar-nesting-9`, `0.50.1-sidebar-nesting-8`, `0.50.1` (stock 0.50.1). Switch back with `scripts/switch-bb-app-version.sh <name>`. A pre-switch backup (bb.db copy, plugin DB snapshots, unit file) is in `~/backups/bb-upgrade-0.51.0-20261209T012310Z/`. |
 | Base | get-bb/bb tag `desktop-v0.51.0` (`2f766f523f`, package 0.51.0) |
 | Source | fork `bogxxx/bb`, branch `custom-0.51.0`, tip `09db9ca14`. On top of `d410f4272`: `8719c3b51` (occupied count is `_meta.totalTokens`, selected window including `[context=]`, no session-start used 0) and `09db9ca14` (`session/set_model` and `session/set_config_option` receive the full `[context=]` id, and a prompt result with no modelId keeps that selected window). The branch also has `6adf5ddee` (sidebar port) and `d410f4272` (Copilot MCP warning fix). The version bump to `0.51.0+d410f427` in `packages/bb-app/package.json` is not committed, as in earlier deploys. The older 0.50.1 line is branch `deploy/sidebar-archived-paste-title` (tip `b9bfefcf`, `bohdan-krechko-akerbp/bb` `main` matches it). |
 | Unit | `~/.config/systemd/user/bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service`; its `ExecStart` names the app version |
 
 ## Stock npm 0.51.0 (2026-12-09)
 
-Stock npm `bb-app` 0.51.0 remains in `app-versions/0.51.0` as a rollback. The running build is `0.51.0-custom-d410f427-ctx-copilot`.
+Stock npm `bb-app` 0.51.0 remains in `app-versions/0.51.0` as a rollback. The running build is `0.51.0-custom-d410f427-picker-fix`.
 
 These behaviors are in the running custom build. They are not in the stock `app-versions/0.51.0` rollback. They cannot move into a plugin or into config:
 
@@ -171,3 +173,13 @@ The same diffs are in [`patches/grok-context-meter/`](../patches/grok-context-me
 - role-picker 0.1.20 maps the Cursor chains to `acp-grok`: explore and contribute on `grok-4.7` xhigh with the cantrip files; plan on Antigravity Neon (mode=plan), then Grok xhigh; review on Antigravity Neon, then Copilot Sol, then Grok xhigh. The Claude review chain's last step is Grok instead of Cursor.
 - oracle: `grok mcp add wispr-flow https://api.wisprflow.ai/connect/mcp` (user scope, `~/.grok/config.toml`), then `grok mcp login wispr-flow`. The login redirects to a random `127.0.0.1:<port>/callback` on oracle; finish it by curling the browser's final redirect URL there.
 - Automation `auto_kxzgslkdljk` (Wispr Flow Meetings Sync) moved to `acp-grok` / `grok-4.7` / high, environment `env_qtqi8a43rn` kept; its prompt names `grok mcp login wispr-flow`. Note that `bb automation update --provider/--model/--prompt` resets the environment to project-default, so pass `--environment` again afterwards.
+
+## Model picker hover & cache fix (2026-12-11)
+
+`app-versions/0.51.0-custom-d410f427-picker-fix` is the running build. Its package version is `0.51.0+d410f427.pickerfix1`. Roll back with `scripts/switch-bb-app-version.sh 0.51.0-custom-d410f427-ctx-hold`.
+
+- Removed `onMouseEnter` / `onHighlight` from `ModelReasoningMenu` and `plugin-frontend`, so hovering another model row does not become the selection when a Context or Reasoning control is clicked.
+- Keyed `ctxHold` on `provider`, `preview`, and `model`, so a provider-tab preview shows that provider's Context and Reasoning.
+- Transitively cache-busted all 154 active chunks and `index.html` to `-pickerfix1.js`.
+- Bumped `package.json` to `0.51.0+d410f427.pickerfix1` so open clients auto-reload.
+- Verified end-to-end in headless Chromium against `http://127.0.0.1:38886` on the New thread composer: one `Grok 4.7` row (not separate 256K and 500K rows), Context `256K` / `500K`, and Reasoning `Low` / `Medium` / `High` / `Extra High`. Hovering `GPT-6.2 Sol` and then clicking Reasoning or Context left the model on `Grok 4.7`. The Claude Code tab previewed Claude models and reasoning (`Ultracode`, `Max`) with no Grok context hold. The session loaded 63 `/assets/*.js` responses, all HTTP 200, including `index-BRkjJoIX-pickerfix1.js`, `plugin-frontend-B5xhfT08-pickerfix1.js`, and `ModelReasoningMenu-Dz4O8e4N-pickerfix1.js`. No request used `-ctxradio`, `-ctxcopilot`, `-ctxhold`, or `-ctxclick`. No page errors.
