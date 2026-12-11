@@ -1,20 +1,20 @@
 # Custom bb server build on oracle
 
-The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.51.0-custom-d410f427-picker-fix` (package version `0.51.0+d410f427.pickerfix1`).
+The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.51.0-custom-d410f427-picker-fix2` (package version `0.51.0+d410f427.pickerfix2`).
 
 `app-versions/0.51.0-custom-d410f427-ctx-copilot` is `0.51.0-custom-d410f427-ctx-suffix` plus one picker change: Copilot `-standard` model ids share a context control with the long-window id. The Copilot launcher reads `maxPromptTokens` (the old field was `contextMax`).
 
 | | |
 |---|---|
-| Running | `app-versions/0.51.0-custom-d410f427-picker-fix` (package version `0.51.0+d410f427.pickerfix1`). |
-| Rollback targets | `0.51.0-custom-d410f427-ctx-hold` (previous running build). Then `0.51.0-custom-d410f427-ctx-suffix`, `0.51.0` (stock npm `bb-app` 0.51.0), `0.51.0-custom-d410f427-ctx-meter`, `0.51.0-custom-d410f427-ctx`, `0.51.0-custom-d410f427`. Older: `app-versions/0.50.1+copilot-mcp-warn` (previous live build: 0.50.1 + sidebar fixes + Copilot warning fix; still has acp-cursor), `0.50.1-sidebar-nesting-9`, `0.50.1-sidebar-nesting-8`, `0.50.1` (stock 0.50.1). Switch back with `scripts/switch-bb-app-version.sh <name>`. A pre-switch backup (bb.db copy, plugin DB snapshots, unit file) is in `~/backups/bb-upgrade-0.51.0-20261209T012310Z/`. |
+| Running | `app-versions/0.51.0-custom-d410f427-picker-fix2` (package version `0.51.0+d410f427.pickerfix2`). |
+| Rollback targets | `0.51.0-custom-d410f427-picker-fix` (previous running build, pickerfix1). Then `0.51.0-custom-d410f427-ctx-hold`, `0.51.0-custom-d410f427-ctx-suffix`, `0.51.0` (stock npm `bb-app` 0.51.0), `0.51.0-custom-d410f427-ctx-meter`, `0.51.0-custom-d410f427-ctx`, `0.51.0-custom-d410f427`. Older: `app-versions/0.50.1+copilot-mcp-warn` (previous live build: 0.50.1 + sidebar fixes + Copilot warning fix; still has acp-cursor), `0.50.1-sidebar-nesting-9`, `0.50.1-sidebar-nesting-8`, `0.50.1` (stock 0.50.1). Switch back with `scripts/switch-bb-app-version.sh <name>`. A pre-switch backup (bb.db copy, plugin DB snapshots, unit file) is in `~/backups/bb-upgrade-0.51.0-20261209T012310Z/`. |
 | Base | get-bb/bb tag `desktop-v0.51.0` (`2f766f523f`, package 0.51.0) |
 | Source | fork `bogxxx/bb`, branch `custom-0.51.0`, tip `09db9ca14`. On top of `d410f4272`: `8719c3b51` (occupied count is `_meta.totalTokens`, selected window including `[context=]`, no session-start used 0) and `09db9ca14` (`session/set_model` and `session/set_config_option` receive the full `[context=]` id, and a prompt result with no modelId keeps that selected window). The branch also has `6adf5ddee` (sidebar port) and `d410f4272` (Copilot MCP warning fix). The version bump to `0.51.0+d410f427` in `packages/bb-app/package.json` is not committed, as in earlier deploys. The older 0.50.1 line is branch `deploy/sidebar-archived-paste-title` (tip `b9bfefcf`, `bohdan-krechko-akerbp/bb` `main` matches it). |
 | Unit | `~/.config/systemd/user/bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service`; its `ExecStart` names the app version |
 
 ## Stock npm 0.51.0 (2026-12-09)
 
-Stock npm `bb-app` 0.51.0 remains in `app-versions/0.51.0` as a rollback. The running build is `0.51.0-custom-d410f427-picker-fix`.
+Stock npm `bb-app` 0.51.0 remains in `app-versions/0.51.0` as a rollback. The running build is `0.51.0-custom-d410f427-picker-fix2`.
 
 These behaviors are in the running custom build. They are not in the stock `app-versions/0.51.0` rollback. They cannot move into a plugin or into config:
 
@@ -183,3 +183,54 @@ The same diffs are in [`patches/grok-context-meter/`](../patches/grok-context-me
 - Transitively cache-busted all 154 active chunks and `index.html` to `-pickerfix1.js`.
 - Bumped `package.json` to `0.51.0+d410f427.pickerfix1` so open clients auto-reload.
 - Verified end-to-end in headless Chromium against `http://127.0.0.1:38886` on the New thread composer: one `Grok 4.7` row (not separate 256K and 500K rows), Context `256K` / `500K`, and Reasoning `Low` / `Medium` / `High` / `Extra High`. Hovering `GPT-6.2 Sol` and then clicking Reasoning or Context left the model on `Grok 4.7`. The Claude Code tab previewed Claude models and reasoning (`Ultracode`, `Max`) with no Grok context hold. The session loaded 63 `/assets/*.js` responses, all HTTP 200, including `index-BRkjJoIX-pickerfix1.js`, `plugin-frontend-B5xhfT08-pickerfix1.js`, and `ModelReasoningMenu-Dz4O8e4N-pickerfix1.js`. No request used `-ctxradio`, `-ctxcopilot`, `-ctxhold`, or `-ctxclick`. No page errors.
+
+## Copilot Agent/Permissions options hidden, mobile model list floor (2026-12-11)
+
+Running build: `app-versions/0.51.0-custom-d410f427-picker-fix2` (package version `0.51.0+d410f427.pickerfix2`). Rollback: `scripts/switch-bb-app-version.sh 0.51.0-custom-d410f427-picker-fix`.
+
+Goals:
+- The model picker no longer shows Copilot's own "Agent" and "Permissions"/"Allow All" rows. The Role control and BB's permission mode are the only sources.
+- Saved values of those options are never sent to Copilot.
+- On a phone the model list has a height floor, so it can be seen and tapped.
+
+What changed, applied by [`patches/copilot-picker-options/apply.py`](../patches/copilot-picker-options/apply.py) to a copy of `0.51.0-custom-d410f427-picker-fix` (no change to any other file):
+- **provider-acp `host.js` and `server.js`:** `isUserSelectableSessionOption` (`ON` in host.js, `dj` in server.js) now rejects the categories `_agent` and `permissions` (added to the category set), and the id `allow_all` (guard added to the return expression, as a fallback). The function feeds both the model-list options and `applySessionOptionSelections`, which is the only place saved selections are sent to Copilot (`set_config_option` / `set_mode`). So the rows disappear and saved values are dropped in one place. The filter applies to every ACP provider. Today only Copilot has these categories or ids. BB's own permission handler is unchanged.
+- **provider-acp `host.meta.json`:** `artifactDigest` is the sha256 of the new `host.js` (`4c0a31a7…745b25`). Every daemon fetches `host.js` by digest, so a changed digest makes each stored Copilot catalog stale and it is fetched again with the new code. The server refuses provider-acp if the digest does not match `host.js`. Backup: `host.meta.json.bak-<timestamp>`.
+- **`ModelReasoningMenu` chunk:** the list base class drops `min-h-0`. The height class is `ce=K?` min-h-32 : min-h-0 max-h-64` `, where `K` is the mobile flag (`(max-width: 767px)`). Desktop gets the same classes as before. Phones get `min-h-32` (8rem, present in the precompiled `index-B6Ht5cU3.css`) and `flex-1`. Writing `min-h-[8rem]` would not work, because the CSS is precompiled.
+- **Cache bust:** all 154 `*-pickerfix1.js` chunks are copied to `*-pickerfix2.js`, the references in the copies and in `index.html` are renamed, and `package.json` gets the `pickerfix2` version so open clients reload. The pickerfix1 files are kept for tabs still open on the old build.
+
+Interaction with `af5475b` ("Hide Copilot CLI Agent picker in copilot-acp while keeping agent files"): oracle's `~/.local/bin/copilot-acp` links to `bb/bin/copilot-acp`, the launcher that commit changes. That launcher strips `agent`/`_agent` `configOptions` from Copilot's ACP output, which is a second layer. The two do not conflict. The launcher layer covers only `agent`. The provider-acp filter also covers `permissions` and `allow_all`, and the selection-sending path. The patch does not change the launcher.
+
+Procedure, run on oracle:
+1. `cp -a` the running version to `app-versions/.0.51.0-custom-d410f427-picker-fix2.tmp`, run `apply.py` on it, and `mv` it to `app-versions/0.51.0-custom-d410f427-picker-fix2`. `apply.py` checks each match count before it writes, runs `node --check` on the output, and is idempotent (a second run reports "already applied").
+2. Switch with `systemd-run --user --unit=bbfix-switch-<epoch> --collect /bin/bash ~/src/bb-setup/scripts/switch-bb-app-version.sh 0.51.0-custom-d410f427-picker-fix2`, then read `bb-app-switch.status`. The switch restarts the server and oracle's host daemon.
+
+Database check before the switch (read-only, `bb.db`, no writes):
+- `allow_all` was `on` in 88 `thread/extensionState/updated` snapshots across 20 Copilot threads (2026-11-04 to 2026-12-03). The snapshots reflect Copilot's live state. No stored record shows BB sending `allow_all` as a saved selection. The 10 stored `client/turn/requested` events that mention `set_config_option` are not selection records. The `set_config_option` hits that mention `allow_all` are agent tool-call text, for example a manual experiment script in thread `thr_e6p5db2vpv` (2026-11-04). Whether BB ever sent `allow_all` cannot be settled from the DB, because the ACP RPCs are not logged.
+- `agent` values (`worker`, `reviewer`, `orchestrator`, `explorer`, `planner`) appear in snapshots and are not covered by this decision beyond the filter. Role delivery uses the prepended agent body, not this option.
+- Open question from the plan: a Copilot session that resumes with `allow_all=on` may come back that way. The filter in `isUserSelectableSessionOption` does not force it off; a follow-up could set it `off` at session setup.
+
+Verification (2026-12-11, after the switch):
+
+| Check | Result |
+|---|---|
+| `apply.py` assertions and `node --check` | Passed on the copy. Re-run prints `already applied`, exit 0. |
+| `sha256(host.js)` equals `artifactDigest` | `4c0a31a7ed2226d34afd9e4d0b8d2c7f64ee700d185a8288dd0fb1b671745b25` in both. Artifact directory `plugin-host-artifacts/provider-acp/4c0a31a7…/host.mjs` created. |
+| No `pickerfix1` in `index.html` | `index.html` has 15 `pickerfix2` references and no `pickerfix1`. |
+| Server version | `/api/v1/system/version` → `currentVersion` `0.51.0+d410f427.pickerfix2`. `bb-app-switch.status`: `listening on 0.51.0-custom-d410f427-picker-fix2`. |
+| Providers load | `bb provider list` shows `claude-code`, `codex`, `acp-grok`, `acp-github-copilot-cli`, `acp-github-copilot-sopra`, `acp-antigravity`. Server and daemon logs show no digest error. |
+| Catalog rows refreshed | Old AkerBP VM Copilot CLI (`host_kyqzh83p22`), oracle and grok-box SopraSteria rows have `fetched_at` after the switch. Those rows have `mode` and no `allow_all`, `agent` or `permissions`. Rows from before the switch still have all three. MacBook and predator are disconnected, so their rows are not refreshed. |
+| Desktop, Old AkerBP VM, GitHub Copilot tab, 1280×800 | List `clientHeight` 256 (classes `… min-h-0 max-h-64`). No "Agent", "Permissions" or "Allow All" in the menu. Reasoning `Medium`. |
+| Mobile, Old AkerBP VM, GitHub Copilot tab, Pixel 7 viewport 412×839 | List `clientHeight` 303, `scrollHeight` 1024, 26 options, class `… min-h-32`. No forbidden labels. Tapping `Claude Haiku 5.5` changed the trigger to `Claude Haiku 5.5`. |
+| Desktop, Claude Code tab | List 256 px, Reasoning `Low`…`Max`, no Context. No forbidden labels. |
+| Desktop, Grok Build tab | List 256 px, Context `256K`/`500K`, Reasoning `Low`…`Extra High`. No forbidden labels. The Grok Mode control is in the `mode` category, which the patch does not touch. It was not measured directly. |
+| Assets | Claude and Grok runs: 63 `/assets/*.js`, all HTTP 200, no `pickerfix1` requested, no page errors. Mobile run: same. |
+| Oracle's own Copilot tab | Not usable, and not caused by this change: "Could not load models for GitHub Copilot. ACP model list command failed to provide a model catalog." |
+| BB permission mode still in charge (new Copilot thread, Manual mode, `echo hi` shows a BB approval prompt) | **Not run.** It needs a new Copilot thread on a remote machine, which I did not start without an explicit request. The patch does not touch BB's permission handler. The diff is only the two `isUserSelectableSessionOption` spans and the category set, +43 bytes each (`,"_agent","permissions"` plus `&&e.id!=="allow_all"`). |
+| Role-picker: spawned Copilot thread still gets its agent body | **Not run.** No role-picker code changed, and no thread was spawned for this check. |
+
+Follow-ups:
+- Port to fork `custom-0.51.0` (`isUserSelectableSessionOption` and `ModelReasoningMenu`) so the next rebuild keeps this. A rebuild from the fork or the 0.52.0 upgrade drops the patch.
+- Decide whether to hide Copilot's Mode footer, which still offers `autopilot`. Left as is at the user's request.
+- Decide whether a resumed Copilot session should have `allow_all` forced `off`.
+- Copilot threads already running keep the old code until their session restarts.
