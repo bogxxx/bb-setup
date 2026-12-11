@@ -41,7 +41,7 @@ Required: `title`, `body`, `notes`. Optional:
 ### References (open only when needed)
 
 - `references/design-patterns.md` — slide storytelling, layout & chart selection matrix, 10-point UI/UX checklist, and anti-patterns.
-- `references/deck-contract.md` — 1280×720 stage, keyboard map, hash, HUD, speaker notes, density, and print/PDF invariants.
+- `references/deck-contract.md` — 1280×720 stage, keyboard map, click navigation, hash, speaker notes, density, and print/PDF invariants.
 - `references/interface-contract.md` — responsive layout, compact/spacious density, states, and token rules for a web interface screen.
 - `references/critique.md` — ordered post-build check (accessibility, hierarchy, contrast, density, motion, print/data legibility).
 
@@ -55,3 +55,4 @@ The deck (or screen / preview) file is on disk and preserves all source data. Th
 - No standalone token files (`MASTER.md`, `tokens.json`, `theme.css`) unless asked.
 - Do not write outside the requested directory.
 - Do not edit `assets/deck-starter.html`. The scripts copy it.
+- No on-slide controls: no Prev or Next button, slide counter, or Notes button. A click on the right half of a slide moves forward and one on the left half moves back; the N key toggles speaker notes.

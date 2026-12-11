@@ -32,13 +32,17 @@ Do not move past either end.
 
 The hash is `#slide-N` with N 1-indexed. Read it on load and show that slide when N is in range. When the slide changes, update the hash with history.replaceState. Do not push a new history entry per slide.
 
-## HUD
+## Pointer
 
-A minimal keyboard-focusable HUD shows previous, next, N / M, and Notes. Place it in the bottom margin band so it does not cover the safe content rectangle. Give each control a visible focus style. Previous is inert on the first slide and next is inert on the last slide.
+The slide shows no controls: no previous or next button, no slide counter, and no Notes button. Do not add them.
+
+A click or tap on the right half of the stage shows the next slide. A click or tap on the left half shows the previous slide. The letterbox area around the stage counts as the half it is on. Do not move past either end.
+
+Ignore a click that lands on a link, a button, a form field, a media player, or other interactive content inside a slide. Slide text is not selectable (`user-select: none` on the stage), so a double click advances two slides and highlights nothing. Speaker notes in the drawer stay selectable.
 
 ## Speaker notes
 
-Each slide contains `aside.slide-notes` with the `hidden` attribute. Those notes are not visible on the slide. Render the active slide's notes in a docked drawer with `role="region"` and `aria-label="Speaker notes"`. Opening the drawer must not change the canvas size and must not change the scale math. The 1280 by 720 stage stays 1280 by 720.
+Each slide contains `aside.slide-notes` with the `hidden` attribute. Those notes are not visible on the slide. Render the active slide's notes in a docked drawer with `role="region"` and `aria-label="Speaker notes"`. The N key is the only way to open or close the drawer. A click inside the drawer does not change the slide. Opening the drawer must not change the canvas size and must not change the scale math. The 1280 by 720 stage stays 1280 by 720.
 
 ## Density
 
@@ -52,4 +56,4 @@ Use the duration, easing, and allowed transitions from the mood in `assets/moods
 
 ## Print / PDF export
 
-`fill-deck.py` injects `@media print` rules inside `<style id="deck-structure">` (`@page { size: 1280px 720px; margin: 0; }`, HUD and notes hidden, all slides visible, `print-color-adjust: exact`). Users export to PDF via browser Print → Save as PDF with no external tools.
+`fill-deck.py` injects `@media print` rules inside `<style id="deck-structure">` (`@page { size: 1280px 720px; margin: 0; }`, notes hidden, all slides visible, `print-color-adjust: exact`). Users export to PDF via browser Print → Save as PDF with no external tools.

@@ -118,51 +118,11 @@
 
   .slide-notes { display: none; }
 
-  .hud {
-    position: absolute;
-    z-index: 2;
-    left: 64px;
-    bottom: 8px;
-    height: 36px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .hud button {
-    font-family: var(--font-body);
-    font-size: 18px;
-    line-height: 1;
-    color: var(--ink);
-    background: var(--surface);
-    border: 2px solid var(--accent);
-    border-radius: var(--radius);
-    padding: 6px 12px;
-    min-height: 32px;
-  }
-
-  .hud button:hover { background: #eef0f4; }
-
-  .hud button:active { background: #e1e4ea; }
-
-  .hud button:focus-visible {
-    outline: 3px solid var(--accent);
-    outline-offset: 2px;
-  }
-
-  .hud button:disabled {
-    color: #5c6570;
-    border-color: #5c6570;
-    background: var(--surface);
-  }
-
-  .pos {
-    font-family: var(--font-mono);
-    font-size: 18px;
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-    color: var(--ink);
-    min-width: 4ch;
+  /* No on-slide controls: a click on the right half moves forward, on the left half back.
+     Slide text is not selectable, so a quick double click cannot leave a word highlighted. */
+  .stage {
+    -webkit-user-select: none;
+    user-select: none;
   }
 
   .live {
@@ -210,8 +170,7 @@
     .slide,
     .slide.is-active,
     .entrance,
-    .entrance.is-in,
-    .hud button {
+    .entrance.is-in {
       transition: none;
       animation: none;
       transform: none;
@@ -237,12 +196,6 @@
       </div>
       <aside class="slide-notes" hidden>Explain the point in speech. Do not add a second idea to the slide.</aside>
     </section>
-    <nav class="hud" aria-label="Slide controls">
-      <button type="button" id="prev">Prev</button>
-      <button type="button" id="next">Next</button>
-      <span class="pos" id="pos">1 / 2</span>
-      <button type="button" id="notes-toggle" aria-pressed="false" aria-controls="notes-drawer">Notes</button>
-    </nav>
   </main>
 </div>
 <div id="live" class="live" aria-live="polite" aria-atomic="true"></div>
@@ -257,11 +210,8 @@
   var stage = document.getElementById("stage");
   var slides = Array.prototype.slice.call(document.querySelectorAll(".slide"));
   var total = slides.length;
+  var viewport = document.querySelector(".viewport");
   var live = document.getElementById("live");
-  var pos = document.getElementById("pos");
-  var prevBtn = document.getElementById("prev");
-  var nextBtn = document.getElementById("next");
-  var notesToggle = document.getElementById("notes-toggle");
   var drawer = document.getElementById("notes-drawer");
   var notesText = document.getElementById("notes-text");
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -309,9 +259,6 @@
       if (on) slides[i].removeAttribute("inert");
       else slides[i].setAttribute("inert", "");
     }
-    pos.textContent = (index + 1) + " / " + total;
-    prevBtn.disabled = index === 0;
-    nextBtn.disabled = index === total - 1;
     notesText.textContent = notesFor(index);
     playEntrance();
     if (announce) live.textContent = slides[index].getAttribute("aria-label");
@@ -330,16 +277,20 @@
 
   function toggleNotes() {
     notesOpen = !notesOpen;
-    notesToggle.setAttribute("aria-pressed", notesOpen ? "true" : "false");
     drawer.hidden = !notesOpen;
     if (notesOpen) notesText.textContent = notesFor(index);
     var label = slides[index].getAttribute("aria-label");
     live.textContent = (notesOpen ? "Speaker notes open. " : "Speaker notes closed. ") + label;
   }
 
-  prevBtn.addEventListener("click", function () { show(index - 1); });
-  nextBtn.addEventListener("click", function () { show(index + 1); });
-  notesToggle.addEventListener("click", toggleNotes);
+  // A click or tap on the right half of the stage moves forward; on the left half, back.
+  viewport.addEventListener("click", function (event) {
+    if (event.defaultPrevented || event.button !== 0) return;
+    var target = event.target;
+    if (target && target.closest && target.closest("a, button, input, textarea, select, summary, label, video, audio, [contenteditable]")) return;
+    var rect = stage.getBoundingClientRect();
+    show(index + (event.clientX < rect.left + rect.width / 2 ? -1 : 1));
+  });
 
   window.addEventListener("keydown", function (event) {
     var target = event.target;

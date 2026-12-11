@@ -6,7 +6,9 @@ Inspect the written file on disk and fix failures against the picked mood and th
 
 Landmarks match the regions on the screen. The heading sequence is coherent on what is actually exposed. A deck exposes the active slide's heading; inactive slides are `aria-hidden`.
 
-The deliverable works from the keyboard alone. On a deck, the full key map in the deck contract works, the HUD controls are focusable, and the notes drawer opens and closes. On an interface, every control can be reached and used without a pointer.
+The deliverable works from the keyboard alone. On a deck, the full key map in the deck contract works and the N key opens and closes the notes drawer. On an interface, every control can be reached and used without a pointer.
+
+A deck also works from the pointer alone: a click or tap on the right half of the stage shows the next slide, and one on the left half shows the previous slide. The slide carries no previous or next button, no slide counter, and no Notes button.
 
 `:focus-visible` is visible on every interactive element. The polite live region announces a deck slide change. Controls and the notes region have accessible names.
 
@@ -24,7 +26,7 @@ Body text is at least 4.5:1 against the background it actually sits on. Large te
 
 The spacing matches the agreed mode: speaking or reading on a deck, compact or spacious on an interface.
 
-On a deck, nothing overflows, clips, or grows an inner scrollbar on the 1280 by 720 stage. Headings and body meet the floor for that density. The HUD stays outside the safe content rectangle.
+On a deck, nothing overflows, clips, or grows an inner scrollbar on the 1280 by 720 stage. Headings and body meet the floor for that density. Nothing but slide content is drawn on the stage.
 
 On an interface, gaps follow the 4px and 8px steps or the 8px and 16px steps from the picked mood, groups are even, and the screen does not feel padded with the other density's rhythm.
 
@@ -34,4 +36,4 @@ Duration, easing, and the kinds of transitions match the chosen mood. Motion sta
 
 ## 6. Print & data legibility (decks)
 
-Verify that filled decks keep `@media print` in `<style id="deck-structure">` so browser Print → Save as PDF outputs one 1280×720 landscape page per slide without the HUD. Check that `stats` cards, `table` cells, and `chart` labels do not clip or collide.
+Verify that filled decks keep `@media print` in `<style id="deck-structure">` so browser Print → Save as PDF outputs one 1280×720 landscape page per slide without the speaker notes. Check that `stats` cards, `table` cells, and `chart` labels do not clip or collide.

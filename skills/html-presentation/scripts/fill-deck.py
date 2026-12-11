@@ -12,9 +12,11 @@ import sys
 MAIN_OPEN_RE = re.compile(
     r"<main\b(?=[^>]*\bclass=\"[^\"]*\bstage\b)[^>]*>",
 )
+# Decks built before the starter dropped its control bar still carry nav.hud after the slides.
 NAV_RE = re.compile(
     r"<nav\b(?=[^>]*\bclass=\"[^\"]*\bhud\b)[^>]*>",
 )
+MAIN_CLOSE_RE = re.compile(r"</main\s*>")
 SLIDE_RE = re.compile(
     r"<section\b(?=[^>]*\bclass=\"[^\"]*\bslide\b)[^>]*>.*?</section>",
     re.DOTALL,
@@ -969,22 +971,24 @@ def replace_slides(document, slides_html):
     main = MAIN_OPEN_RE.search(document)
     if main is None:
         return None
-    nav = NAV_RE.search(document, main.end())
-    if nav is None:
+    # The slides end at the old control bar when the deck has one, else at </main>.
+    tail = NAV_RE.search(document, main.end()) or MAIN_CLOSE_RE.search(document, main.end())
+    if tail is None:
         return None
-    region = document[main.end() : nav.start()]
+    end = tail.start()
+    region = document[main.end() : end]
     cleaned = SLIDE_RE.sub("", region)
     if SLIDE_RE.search(cleaned):
         return None
     if cleaned.strip() == "":
-        line_start = document.rfind("\n", 0, nav.start()) + 1
-        indent = document[line_start : nav.start()]
+        line_start = document.rfind("\n", 0, end) + 1
+        indent = document[line_start:end]
         if indent.strip() != "":
             indent = "    "
         new_region = "\n" + slides_html + "\n" + indent
     else:
         new_region = "\n" + slides_html + "\n" + cleaned.lstrip("\n")
-    return document[: main.end()] + new_region + document[nav.start() :]
+    return document[: main.end()] + new_region + document[end:]
 
 
 def main(argv=None):
@@ -1012,7 +1016,7 @@ def main(argv=None):
     document = deck.read_text(encoding="utf-8")
     updated = replace_slides(ensure_structure_style(document), render_slides(slides))
     if updated is None:
-        print("Deck is missing main.stage or nav.hud.", file=sys.stderr)
+        print("Deck is missing main.stage.", file=sys.stderr)
         return 1
     deck.write_text(updated, encoding="utf-8")
     print(f"slides: {len(slides)} path: {deck.resolve()}")
