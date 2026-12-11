@@ -27,8 +27,8 @@ describe("reviewChain for a self-edit", () => {
   test("a Copilot CLI orchestrator on Claude starts at GPT 6.1 Sol, and Opus is dropped", () => {
     const chain = reviewChain("acp-github-copilot-cli", { model: "claude-opus-5.5-medium" });
     expect(chain.map((spec) => [spec.providerId, spec.model])).toEqual([["acp-github-copilot-cli", "gpt-6.1-sol-medium"]]);
-    expect(chain[0].agent).toBeUndefined();
-    expect(chain[0].sessionOptions).toEqual({ agent: "reviewer" });
+    expect(chain[0].agent).toEqual({ dir: ".copilot", name: "reviewer.agent.md" });
+    expect(chain[0].sessionOptions).toBeUndefined();
   });
 
   test("a Copilot Sopra orchestrator on Claude keeps its own account for Sol", () => {

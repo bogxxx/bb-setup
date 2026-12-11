@@ -198,8 +198,9 @@ describe("Grok plan and review start on Antigravity Neon and fall back", () => {
     });
     expect(env.spawned[1]).toMatchObject({
       providerId: "acp-github-copilot-cli",
-      sessionOptions: { agent: "reviewer" },
     });
+    expect(env.spawned[1].sessionOptions).toBeUndefined();
+    expect(env.spawned[1].prompt).toContain("Review loop.");
   });
 
   test("a Neon plan block skips Neon for the next review", async () => {

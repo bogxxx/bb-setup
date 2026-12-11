@@ -321,24 +321,26 @@ describe("self-edit review picks a reviewer on another vendor than the orchestra
     return { env, result };
   };
 
-  test("a Copilot orchestrator on Claude is reviewed by GPT 6.1 Sol, with the reviewer agent", async () => {
+  test("a Copilot orchestrator on Claude is reviewed by GPT 6.1 Sol, with the reviewer instructions", async () => {
     const { env, result } = await selfReview("acp-github-copilot-cli", "claude-opus-5.5-medium");
     expect(result.isError).toBeUndefined();
     expect(env.executionCalls.count).toBe(1);
     expect(env.spawned[0]).toMatchObject({
       providerId: "acp-github-copilot-cli",
       model: "gpt-6.1-sol-medium",
-      sessionOptions: { agent: "reviewer" },
     });
+    expect(env.spawned[0].sessionOptions).toBeUndefined();
+    expect(env.spawned[0].prompt).toContain("Review loop.");
   });
 
-  test("a Sopra Copilot orchestrator on GPT is reviewed by Claude Opus 5.5, with the reviewer agent", async () => {
+  test("a Sopra Copilot orchestrator on GPT is reviewed by Claude Opus 5.5, with the reviewer instructions", async () => {
     const { env } = await selfReview("acp-github-copilot-sopra", "gpt-6.1-terra-medium");
     expect(env.spawned[0]).toMatchObject({
       providerId: "acp-github-copilot-sopra",
       model: "claude-opus-5.5-medium",
-      sessionOptions: { agent: "reviewer" },
     });
+    expect(env.spawned[0].sessionOptions).toBeUndefined();
+    expect(env.spawned[0].prompt).toContain("Review loop.");
   });
 
   test("a Grok orchestrator on Grok is reviewed by Neon, then Copilot Sol", async () => {

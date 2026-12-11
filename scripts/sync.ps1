@@ -61,6 +61,15 @@ if (-not $DryRun) {
 
   Write-Host 'Links:'
   foreach ($d in $LinkedDirs) { Ensure-Junction $d.Live $d.Repo }
+
+  # Copilot custom agents are delivered by BB's role-picker plugin, not ~/.copilot/agents.
+  foreach ($stale in @('orchestrator', 'explorer', 'planner', 'worker', 'reviewer', 'interviewer')) {
+    $p = "$HOME\.copilot\agents\$stale.agent.md"
+    if (Test-Path -LiteralPath $p) {
+      Remove-Item -LiteralPath $p -Force
+      Write-Host "  removed $p"
+    }
+  }
 }
 
 # Every bb query runs and is validated before anything is written. A remote server's data dir
