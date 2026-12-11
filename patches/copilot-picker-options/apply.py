@@ -16,14 +16,13 @@ Changes, all inside node_modules/bb-app of that directory:
   in the copies and index.html are renamed, and package.json gets the pickerfix2 version.
   The pickerfix1 files stay in place for tabs still open on the old build.
 
-Every match count is checked before anything is written. A directory that is already
-at pickerfix2 is verified and left unchanged. Exit status 1 means a mismatch, and
-nothing was written.
+Every match count is checked before anything is written. A directory already at
+pickerfix2 is verified against every condition above and left unchanged; any missing
+condition is an error. Exit status 1 means a mismatch, and nothing was written.
 """
 
 import glob
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -33,6 +32,9 @@ import time
 
 OLD_VERSION = "0.51.0+d410f427.pickerfix1"
 NEW_VERSION = "0.51.0+d410f427.pickerfix2"
+CHUNK_OLD = "-pickerfix1.js"
+CHUNK_NEW = "-pickerfix2.js"
+CHUNK_COUNT = 154
 
 SET_OLD = 'new Set(["model","thought_level"])'
 SET_NEW = 'new Set(["model","thought_level","_agent","permissions"])'
@@ -75,6 +77,14 @@ def meta_digest(meta_path):
     return match.group(1)
 
 
+def pickerfix2_path(path):
+    """Map <name>-pickerfix1.js to <name>-pickerfix2.js. Only the file name changes."""
+    directory, name = os.path.split(path)
+    if not name.endswith(CHUNK_OLD):
+        die(f"{name}: expected a {CHUNK_OLD} name")
+    return os.path.join(directory, name[: -len(CHUNK_OLD)] + CHUNK_NEW)
+
+
 def patch_provider_js(text, label):
     """Return the patched text, or None when the file already carries the patch."""
     if SET_NEW in text and GUARD in text:
@@ -100,6 +110,39 @@ def patch_menu(text, label):
     return text.replace(MENU_BASE_OLD, MENU_BASE_NEW, 1).replace(MENU_HEIGHT_OLD, MENU_HEIGHT_NEW, 1)
 
 
+def patched_problems(paths, chunks, menu_path):
+    """Return every condition a pickerfix2 directory fails. An empty list means fully patched."""
+    problems = []
+    if NEW_VERSION not in read(paths["package"]):
+        problems.append(f"package.json is not {NEW_VERSION}")
+    host_text = read(paths["host"])
+    if SET_NEW not in host_text or GUARD not in host_text:
+        problems.append("host.js is not patched")
+    server_text = read(paths["server"])
+    if SET_NEW not in server_text or GUARD not in server_text:
+        problems.append("server.js is not patched")
+    if meta_digest(paths["host_meta"]) != sha256_text(host_text):
+        problems.append("host.meta.json artifactDigest does not match host.js")
+    index_text = read(paths["index"])
+    if "pickerfix1" in index_text or CHUNK_NEW not in index_text:
+        problems.append("index.html does not reference pickerfix2 only")
+    menu_copy = pickerfix2_path(menu_path)
+    if not os.path.isfile(menu_copy):
+        problems.append(f"{os.path.basename(menu_copy)} is missing")
+    else:
+        menu_text = read(menu_copy)
+        if MENU_HEIGHT_NEW not in menu_text or MENU_BASE_NEW not in menu_text or MENU_BASE_OLD in menu_text:
+            problems.append("ModelReasoningMenu pickerfix2 copy is not patched")
+    missing = [os.path.basename(pickerfix2_path(c)) for c in chunks if not os.path.isfile(pickerfix2_path(c))]
+    if missing:
+        problems.append(f"{len(missing)} pickerfix2 chunks missing, first {missing[0]}")
+    stale = [os.path.basename(pickerfix2_path(c)) for c in chunks
+             if os.path.isfile(pickerfix2_path(c)) and "pickerfix1" in read(pickerfix2_path(c))]
+    if stale:
+        problems.append(f"{len(stale)} pickerfix2 chunks still reference pickerfix1, first {stale[0]}")
+    return problems
+
+
 def main():
     if len(sys.argv) != 2:
         die("usage: apply.py <app-versions/NAME directory>")
@@ -117,34 +160,30 @@ def main():
     for label, path in paths.items():
         if not os.path.isfile(path):
             die(f"missing {label}: {path}")
-    menu_files = glob.glob(os.path.join(assets_dir, "ModelReasoningMenu-*-pickerfix1.js"))
+    menu_files = glob.glob(os.path.join(assets_dir, f"ModelReasoningMenu-*{CHUNK_OLD}"))
     if len(menu_files) != 1:
-        die(f"expected 1 ModelReasoningMenu-*-pickerfix1.js, found {len(menu_files)}")
-    chunks = sorted(glob.glob(os.path.join(assets_dir, "*-pickerfix1.js")))
-    if len(chunks) != 154:
-        die(f"expected 154 *-pickerfix1.js chunks, found {len(chunks)}")
+        die(f"expected 1 ModelReasoningMenu-*{CHUNK_OLD}, found {len(menu_files)}")
+    menu_path = menu_files[0]
+    chunks = sorted(glob.glob(os.path.join(assets_dir, f"*{CHUNK_OLD}")))
+    if len(chunks) != CHUNK_COUNT:
+        die(f"expected {CHUNK_COUNT} *{CHUNK_OLD} chunks, found {len(chunks)}")
 
     package_text = read(paths["package"])
-    host_text = read(paths["host"])
-    menu_path = menu_files[0]
-    menu_text_new = read(menu_path.replace("pickerfix1", "pickerfix2")) if os.path.isfile(
-        menu_path.replace("pickerfix1", "pickerfix2")
-    ) else ""
 
-    # Already at pickerfix2: verify and stop, so a second run changes nothing.
-    if NEW_VERSION in package_text and SET_NEW in host_text and MENU_HEIGHT_NEW in menu_text_new:
-        digest = sha256_text(host_text)
-        if meta_digest(paths["host_meta"]) != digest:
-            die("already patched, but host.meta.json artifactDigest does not match host.js")
-        print(f"already applied: {version_dir} ({NEW_VERSION}), artifactDigest matches host.js")
+    # Already at pickerfix2: every condition must hold, or the directory is partly patched.
+    if NEW_VERSION in package_text:
+        problems = patched_problems(paths, chunks, menu_path)
+        if problems:
+            die(f"{version_dir} is partly patched, restore it from pickerfix1 and rerun: " + "; ".join(problems))
+        print(f"already applied: {version_dir} ({NEW_VERSION}), all conditions hold")
         return
 
-    if OLD_VERSION not in package_text or package_text.count(OLD_VERSION) != 1:
+    if package_text.count(OLD_VERSION) != 1:
         die(f"package.json: expected exactly one {OLD_VERSION}")
 
     # Compute every new file in memory first.
     writes = {}
-    new_host = patch_provider_js(host_text, "host.js")
+    new_host = patch_provider_js(read(paths["host"]), "host.js")
     new_server = patch_provider_js(read(paths["server"]), "server.js")
     if new_host is None or new_server is None:
         die("provider-acp is partly patched; restore the pickerfix1 copy and run again")
@@ -153,42 +192,45 @@ def main():
 
     old_digest = meta_digest(paths["host_meta"])
     new_digest = sha256_text(new_host)
-    meta_text = read(paths["host_meta"])
-    writes[paths["host_meta"]] = meta_text.replace(
+    writes[paths["host_meta"]] = read(paths["host_meta"]).replace(
         f'"artifactDigest": "{old_digest}"', f'"artifactDigest": "{new_digest}"', 1
     )
 
     index_text = read(paths["index"])
-    if index_text.count("-pickerfix1.js") == 0:
-        die("index.html: no -pickerfix1.js references")
-    writes[paths["index"]] = index_text.replace("-pickerfix1.js", "-pickerfix2.js")
-    if "pickerfix1" in writes[paths["index"]]:
+    if index_text.count(CHUNK_OLD) == 0:
+        die(f"index.html: no {CHUNK_OLD} references")
+    index_new = index_text.replace(CHUNK_OLD, CHUNK_NEW)
+    if "pickerfix1" in index_new:
         die("index.html: pickerfix1 remains after the rename")
-
-    writes[paths["package"]] = package_text.replace(OLD_VERSION, NEW_VERSION, 1)
+    writes[paths["index"]] = index_new
 
     cache_copies = {}
     for chunk in chunks:
         text = patch_menu(read(chunk), os.path.basename(chunk)) if chunk == menu_path else read(chunk)
-        text = text.replace("-pickerfix1.js", "-pickerfix2.js")
+        text = text.replace(CHUNK_OLD, CHUNK_NEW)
         if "pickerfix1" in text:
-            die(f"{os.path.basename(chunk)}: a pickerfix1 reference is not a -pickerfix1.js import")
-        cache_copies[chunk.replace("pickerfix1", "pickerfix2")] = text
+            die(f"{os.path.basename(chunk)}: a pickerfix1 reference is not a {CHUNK_OLD} import")
+        cache_copies[pickerfix2_path(chunk)] = text
+
+    # package.json goes last: it is the version marker that a re-run checks first.
+    writes[paths["package"]] = package_text.replace(OLD_VERSION, NEW_VERSION, 1)
 
     # Everything checked. Back up the meta file, then write.
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     shutil.copy2(paths["host_meta"], f"{paths['host_meta']}.bak-{stamp}")
     for path, text in writes.items():
-        write(path, text)
+        if path != paths["package"]:
+            write(path, text)
     for path, text in cache_copies.items():
         write(path, text)
+    write(paths["package"], writes[paths["package"]])
 
     # Post-checks.
     if meta_digest(paths["host_meta"]) != sha256_text(read(paths["host"])):
         die("post-check: artifactDigest does not match host.js")
     node = shutil.which("node")
     if node:
-        for path in (paths["host"], paths["server"], menu_path.replace("pickerfix1", "pickerfix2")):
+        for path in (paths["host"], paths["server"], pickerfix2_path(menu_path)):
             done = subprocess.run([node, "--check", path], capture_output=True, text=True)
             if done.returncode != 0:
                 die(f"node --check failed for {path}: {done.stderr.strip()}")
