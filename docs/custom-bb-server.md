@@ -253,7 +253,7 @@ Copilot versions: oracle has Copilot CLI 1.0.115 and the Old AkerBP VM has 1.0.1
 
 Tests: [`scripts/test_copilot_acp.mjs`](../scripts/test_copilot_acp.mjs), run with `node --test scripts/test_copilot_acp.mjs`. They start the real launcher against [`scripts/fixtures/fake-copilot.mjs`](../scripts/fixtures/fake-copilot.mjs), which answers the ACP calls and logs every line. Eighteen tests cover on/off/auto on new and load, the already-off byte-for-byte case, a later turn-on, queued output order, a request that must not split a bb line, each failure path, agent stripping, `--print-args`, stdin close, and the environment.
 
-Rollout: commit `<pending>` on `main`. Copilot sessions that are already running keep the old launcher until they restart, which is when they start or resume. Machines pick it up at their next `git pull` of bb-setup: macOS and Linux link `~/.local/bin/copilot-acp` into the repo, and Windows runs the repo file through `copilot-acp.cmd`.
+Rollout: commits `6ca4bdc` (the launcher, tests, docs and skill) and `0c29b73` (the fake-Copilot tests skip on Windows) on `main`. Copilot sessions that are already running keep the old launcher until they restart, which is when they start or resume. Machines pick it up at their next `git pull` of bb-setup: macOS and Linux link `~/.local/bin/copilot-acp` into the repo, and Windows runs the repo file through `copilot-acp.cmd`.
 
 Verification (2026-12-11):
 
@@ -264,6 +264,8 @@ Verification (2026-12-11):
 | String ids accepted by Copilot CLI 1.0.124 (Old AkerBP VM, Windows) | Yes. The new launcher, driven with `initialize`, `session/new`, `session/set_config_option` on `allow_all` = `on`, then the same tests: the reply to the set request showed `allow_all=off`, notifications showed `off`, no stderr, and no `copilot-acp/` id reached the driver. The original launcher, same driver, showed `on` in the same position. |
 | Fresh session on the VM | Copilot reports `allow_all=off` by default, with values `off`, `auto`, `on`. |
 | Resumed session: `session/load` with `allow_all=on` | Not checked with a probe. `session/load` of a probe session that was only configured, in a separate process, returned `Resource not found`. The check uses a live bb thread instead. |
-| Test thread in Manual mode asks for approval, VM | Pending, see the next commit. |
-| Resumed bb thread with `allow_all=on` asks for approval, VM | Pending, see the next commit. |
-| Every host updated | Pending, see the next commit. |
+| Test thread asks for approval, VM (`echo hi`) | **Inconclusive.** The CLI has no "Manual" mode; the test used `--permission-mode accept-edits`. `thr_2wek48zx5i` printed `hi` and `bb thread interactions list` showed no interaction, so no approval prompt was raised. The thread was archived. |
+| bb.db shows `allow_all=off` for the test thread | **Not usable.** The picker patch (2026-12-11, previous section) removes `allow_all` from the stored session options, so no `allow_all` row exists for the thread (0 events match). The bb.db check in the plan cannot see this option. |
+| Resumed bb thread with `allow_all=on` asks for approval, VM | **Not run.** It needs the approval prompt above, which could not be driven from the CLI. |
+| Launcher on the VM, string ids | Checked as above, through a driver outside the checkout: the same launcher file, hash-matched to 6ca4bdc. |
+| Every host updated | Oracle: the checkout is this repo, so `~/.local/bin/copilot-acp` and `copilot-acp-sopra` run commit `0c29b73`. Old AkerBP VM: at `0c29b73`, clean, shim runs the repo file, `node --test` 1 pass / 17 skipped / exit 0. Its local commit `4d5aa67` (which rewrote `bb/plugins.json` to Linux paths) is kept on branch `backup/4d5aa67-plugins-json`. grok-box: reported connected, but its terminal timed out and a spawn returned "Host is not connected", so it is not updated. MacBook, predator and IAV-P-STD02-1: disconnected, so they pick up the change at their next pull or sync. |
