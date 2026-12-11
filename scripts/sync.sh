@@ -57,6 +57,12 @@ LINKS=(
   "$HOME/.local/bin/bb|$REPO/bb/bin/bb"
   "$HOME/.local/bin/agy-acp|$REPO/bb/bin/agy-acp"
   "$HOME/.local/bin/copilot-acp|$REPO/bb/bin/copilot-acp"
+  "$HOME/.copilot/agents/orchestrator.agent.md|$REPO/copilot/agents/orchestrator.agent.md"
+  "$HOME/.copilot/agents/explorer.agent.md|$REPO/copilot/agents/explorer.agent.md"
+  "$HOME/.copilot/agents/planner.agent.md|$REPO/copilot/agents/planner.agent.md"
+  "$HOME/.copilot/agents/worker.agent.md|$REPO/copilot/agents/worker.agent.md"
+  "$HOME/.copilot/agents/reviewer.agent.md|$REPO/copilot/agents/reviewer.agent.md"
+  "$HOME/.copilot/agents/interviewer.agent.md|$REPO/copilot/agents/interviewer.agent.md"
   "$HOME/.cursor/agents/cantrip-goal.md|$REPO/cursor/agents/cantrip-goal.md"
   "$HOME/.cursor/agents/cantrip-explore.md|$REPO/cursor/agents/cantrip-explore.md"
   "$HOME/.cursor/agents/cantrip-plan.md|$REPO/cursor/agents/cantrip-plan.md"
@@ -144,14 +150,6 @@ if [ "$DRY" = 0 ]; then
   echo "Links:"
   for pair in "${LINKS[@]}"; do ensure_link "${pair%%|*}" "${pair#*|}"; done
   for pair in "${SERVER_LINKS[@]+"${SERVER_LINKS[@]}"}"; do ensure_server_link "${pair%%|*}" "${pair#*|}"; done
-  # Copilot custom agents are delivered by BB's role-picker plugin, not ~/.copilot/agents.
-  for stale in orchestrator explorer planner worker reviewer interviewer; do
-    p="$HOME/.copilot/agents/$stale.agent.md"
-    if [ -L "$p" ] || [ -f "$p" ]; then
-      rm -f "$p"
-      echo "  removed $p"
-    fi
-  done
 
   echo "Repairs:"
   if [ -n "${BB_CLI:-}" ]; then repair_exec "$BB_CLI" || true; fi

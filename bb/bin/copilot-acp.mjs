@@ -251,8 +251,47 @@ function launchArgs(argv) {
   return ["--acp", ...args];
 }
 
+function isAgentOption(option) {
+  return option != null && typeof option === "object" && (option.id === "agent" || option.category === "_agent");
+}
+
+function stripAgentOption(line) {
+  if (!line.includes("configOptions")) return line;
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return line;
+  }
+  let changed = false;
+  for (const holder of [message?.result, message?.params, message?.params?.update]) {
+    if (Array.isArray(holder?.configOptions)) {
+      const filtered = holder.configOptions.filter((option) => !isAgentOption(option));
+      if (filtered.length !== holder.configOptions.length) {
+        holder.configOptions = filtered;
+        changed = true;
+      }
+    }
+  }
+  return changed ? JSON.stringify(message) : line;
+}
+
 function launch(argv) {
-  const child = spawn(findCopilot(), launchArgs(argv), { env: copilotEnv(), stdio: "inherit", windowsHide: true });
+  const child = spawn(findCopilot(), launchArgs(argv), { env: copilotEnv(), stdio: ["inherit", "pipe", "inherit"], windowsHide: true });
+  let buffer = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, index);
+      buffer = buffer.slice(index + 1);
+      process.stdout.write(stripAgentOption(line) + "\n");
+    }
+  });
+  child.stdout.on("end", () => {
+    if (buffer.length > 0) process.stdout.write(stripAgentOption(buffer));
+  });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
   child.on("error", (error) => {
     console.error(`copilot-acp: ${error.message}`);
