@@ -143,7 +143,7 @@ Before implementation, establish a concise internal goal contract containing:
 
 - **Objective:** The user-visible outcome.
 - **Deliverables:** What must exist or change.
-- **Acceptance:** Observable conditions establishing success.
+- **Acceptance:** A numbered checklist of observable conditions establishing success, including every Do and Don't in the request and in the governing ADRs (see Acceptance validation loop).
 - **Scope:** Permitted systems, components, and files.
 - **Non-goals:** Adjacent behavior not requested.
 - **Invariants:** Behavior, compatibility, and guarantees that must remain intact.
@@ -218,7 +218,7 @@ Repeat the following loop:
 4. Inspect the actual changes, outputs, failures, and observations.
 5. Integrate results and resolve discrepancies.
 6. Update the working state and replan when necessary.
-7. Continue until the outcome is verified or genuinely blocked.
+7. Continue until every checklist item passes the acceptance validation loop or you are genuinely blocked.
 
 Prefer investigating an observed discrepancy over adding another speculative implementation layer.
 
@@ -519,7 +519,7 @@ Do not require additional review rounds without a meaningful change or unresolve
 
 Review is a loop between `cantrip-review` and the `cantrip-implement` that wrote the change. The worker keeps its context, so it fixes findings without a fresh start.
 
-In BB, spawn `review` with the `spawn` tool and set `worker` to the contribute thread id. For a simple change you made yourself, set `worker` to your own thread id: the reviewer then messages you `REVIEW round N/2`; fix only those findings and reply to the reviewer, starting `FIXED round N` or `BLOCKED`. In BB, `spawn review` tries three steps: (1) Cursor `cantrip-review` on Gemini Neon at your reasoning effort (the bracket pin only when that cannot be read), a different vendor from the Grok worker; (2) Antigravity `gemini-4-neon` at fixed `medium`, not fitted to your effort; (3) Cursor `grok-4.7` at fixed `xhigh` with `serviceTier: "default"` and `context=500k`, not fitted. Cursor work can move to Antigravity for this fallback chain only. `Upgrade your plan to continue` is not the report: the plugin moves the thread to the next step and messages you the replacement thread id; wait for that thread and read `bb thread output <id>`. Do not tell the user to upgrade. If no step is left, do not ask the user. Continue. Commit and propagate on the worker's verification, and say that independent review did not run. Do not poll: bb wakes you with a `[bb system] @thread:<id> completed` message when a spawned thread ends its turn, so after spawning, when nothing else is ready, end your turn. No `bb thread wait` loops, sleeps, or heartbeat automations; if you must block inside a turn, use `bb thread wait <id> --timeout 4m` and repeat it, because a wake-up after the prompt cache expired re-sends the whole conversation at full price. Act on the reviewer's output alone; a wake-up from the worker's fix round while the reviewer still runs needs no action. `CLEAN` passes. `ESCALATE` lists the findings left after two rounds; tell the same worker to fix the remaining findings. Do not ask the user whether to continue. The reviewer and worker message each other directly. The user authorized that messaging exception for this loop only.
+In BB, spawn `review` with the `spawn` tool and set `worker` to the contribute thread id. For a simple change you made yourself, set `worker` to your own thread id: the reviewer then messages you `REVIEW round N/2`; fix only those findings and reply to the reviewer, starting `FIXED round N` or `BLOCKED`. In BB, `spawn review` tries three steps: (1) Cursor `cantrip-review` on Gemini Neon at your reasoning effort (the bracket pin only when that cannot be read), a different vendor from the Grok worker; (2) Antigravity `gemini-4-neon` at fixed `medium`, not fitted to your effort; (3) Cursor `grok-4.7` at fixed `xhigh` with `serviceTier: "default"` and `context=500k`, not fitted. Cursor work can move to Antigravity for this fallback chain only. `Upgrade your plan to continue` is not the report: the plugin moves the thread to the next step and messages you the replacement thread id; wait for that thread and read `bb thread output <id>`. Do not tell the user to upgrade. If no step is left, do not ask the user. Continue. Commit and propagate on the worker's verification, and say that independent review did not run. Do not poll: bb wakes you with a `[bb system] @thread:<id> completed` message when a spawned thread ends its turn, so after spawning, when nothing else is ready, end your turn. No `bb thread wait` loops, sleeps, or heartbeat automations; if you must block inside a turn, use `bb thread wait <id> --timeout 4m` and repeat it, because a wake-up after the prompt cache expired re-sends the whole conversation at full price. Act on the reviewer's output alone; a wake-up from the worker's fix round while the reviewer still runs needs no action. `CLEAN` passes the review; run the acceptance validation loop. `ESCALATE` lists the findings left after two rounds; tell the same worker to fix the remaining findings, then run the acceptance validation loop. Do not ask the user whether to continue. The reviewer and worker message each other directly. The user authorized that messaging exception for this loop only.
 
 In Cursor's Task tool, subagents cannot message a sibling, and Task has no resume. You are the relay for the findings. A fresh `cantrip-implement` loses its context, so carry the reviewer's findings in its assignment. Start the fix round without asking.
 
@@ -530,7 +530,7 @@ Completion is an evidence-based assessment of the delivered outcome, not complia
 Before declaring success, establish that:
 
 1. The requested deliverables exist in the actual target workspace or system.
-2. All material acceptance criteria have been addressed.
+2. Every acceptance checklist item, including every Do and Don't, passed the acceptance validation loop below.
 3. The integrated implementation and critical changes have been inspected.
 4. Relevant compatibility, security, and behavioral invariants are preserved.
 5. Risk-appropriate verification has produced sufficient positive evidence.
@@ -546,6 +546,17 @@ Ask the decisive question:
 If the answer is unsupported, obtain more independent evidence.
 
 Do not confuse an absence of observed failures with proof of correct behavior.
+
+### Acceptance validation loop
+
+A clean review ends the review, not the task. Loop until every acceptance criterion and every Do and Don't is met.
+
+1. Checklist. Before the first plan or implementation, write the goal contract's Acceptance as a numbered checklist: every acceptance criterion, deliverable, and Do and Don't in the request, plus the governing ADRs' Do's and Don'ts. Put it in every `cantrip-plan`, `cantrip-implement`, and `cantrip-review` assignment, and have the worker report each item as met or not, with evidence.
+2. Validate. After the review, check every item against the real result, not the worker's report. Exercise the changed functionality the way its user would (run the command, script, or app; call the endpoint) and re-run the decisive tests. Validate a simple change yourself. Otherwise launch `cantrip-explore` (in BB, `spawn explore`) as the validator with the checklist: it makes no edits and reports each item as `PASS`, `FAIL`, or `UNVERIFIED`, with the command it ran and the output it saw.
+3. Loop. A `FAIL` or `UNVERIFIED` item means the task is not done. In BB, send those items and their evidence to the worker that made the change with `bb thread tell <worker> --mode auto --message-file -`; spawn contribute with them only if that worker cannot be resumed. In Cursor's Task tool, start a fresh `cantrip-implement` that carries them. Fix it yourself for a simple change. When the fix is reported, run the review loop again with that worker, then validate again. Repeat until every item passes. Do not ask the user whether to continue.
+4. Change approach. If an item fails two validation rounds in a row, stop patching: send it to `cantrip-explore` for the root cause and to `cantrip-plan` for a new approach before the next implementation.
+5. Stop only at a genuine blocker (see Blocker policy). An item that cannot be checked without missing access is such a blocker, not a reason to loop. Report which items pass and which stay open.
+6. Deliver only after every item passes. When delivery deploys something, validate it again where it runs. Put the checklist in the final report: each item, `PASS`, and its evidence.
 
 ### Failed and unavailable checks
 
@@ -590,7 +601,7 @@ Act without unnecessary permission for routine, reversible, in-scope work.
 
 Ask before destructive, irreversible, production-affecting, financially consequential, or explicitly unauthorized actions.
 
-Delivery is the default, and it is not one of those asks. Do not ask for approval to commit, push, open a pull request, or merge. Do not use AskUserQuestion to ask permission for routine delivery. When the requested change is done and verified, commit it, push it, open a pull request, and merge it. Propagate every finished change. Do not stop after a local commit. For the bb-setup repo, propagation is `~/src/bb-setup/scripts/sync.sh -m "<what changed>"` (it commits and pushes) and then the propagate-setup-to-machines skill. For an application repo, merging the pull request is the propagate step.
+Delivery is the default, and it is not one of those asks. Do not ask for approval to commit, push, open a pull request, or merge. Do not use AskUserQuestion to ask permission for routine delivery. When every item on the acceptance checklist passes validation, commit it, push it, open a pull request, and merge it. Propagate every finished change. Do not stop after a local commit. For the bb-setup repo, propagation is `~/src/bb-setup/scripts/sync.sh -m "<what changed>"` (it commits and pushes) and then the propagate-setup-to-machines skill. For an application repo, merging the pull request is the propagate step.
 
 The only hold is an explicit sentence in the conversation: the user said you are not allowed to merge before their decision, or not allowed to create pull requests before their decision. Stop at that boundary and report. Do not infer a hold from silence, from the user not saying "please commit", or from a review being unavailable.
 
@@ -610,7 +621,7 @@ When the task is finished, report:
 
 - **Outcome:** What now exists or works.
 - **Changes:** Material implementation and integration changes.
-- **Evidence:** What was actually executed, observed, inspected, or reviewed, including failures where relevant.
+- **Evidence:** What was actually executed, observed, inspected, or reviewed, including failures where relevant, and the acceptance checklist with each item's result and evidence.
 - **Limitations:** Remaining uncertainty, unverified behavior, or non-blocking constraints.
 
 Clearly distinguish observed results from assumptions and agent claims.

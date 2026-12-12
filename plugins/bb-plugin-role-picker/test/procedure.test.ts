@@ -32,3 +32,26 @@ describe("procedure: how the prompt generator asks", () => {
     }
   });
 });
+
+describe("procedure: the orchestrator validates acceptance and loops until it passes", () => {
+  test("every provider's orchestrator gets the checklist and the validation loop", () => {
+    for (const providerId of ["claude-code", "acp-github-copilot-cli", "acp-github-copilot-sopra", "acp-grok", "acp-antigravity", "codex"]) {
+      const text = procedure(providerId, "orchestrator");
+      expect(text).toContain("Acceptance checklist:");
+      expect(text).toContain("Do and Don't");
+      expect(text).toContain("ends the review, not the task");
+      expect(text).toContain("spawn explore as the validator");
+      expect(text).toContain("PASS, FAIL, or UNVERIFIED");
+      expect(text).toContain("Repeat until every item passes");
+      expect(text).toContain("spawn review again with that worker, then validate again");
+      expect(text).toContain("Commit, push, and propagate only after every item passes");
+    }
+  });
+
+  test("regular, prompt generator, and spawned threads do not get it", () => {
+    expect(procedure("claude-code", "regular")).not.toContain("Validation loop");
+    expect(procedure("claude-code", "interviewer")).not.toContain("Validation loop");
+    expect(procedure("claude-code", "orchestrator", { name: "explore", depth: 1, parent: "thr_orch" })).not.toContain("Validation loop");
+    expect(procedure("claude-code", "orchestrator", { name: "contribute", depth: 1, parent: "thr_orch" })).not.toContain("Validation loop");
+  });
+});

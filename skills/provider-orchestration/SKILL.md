@@ -36,8 +36,8 @@ The reviewer and the worker fix defects together. The reviewer does not report e
 1. Spawn `contribute` (the worker) and end your turn. bb wakes you when it finishes; read `bb thread output <worker>`.
 2. Spawn `review` with `worker` set to the worker's thread id. The spawn tool picks the reviewer and its model for the provider, and it appends the loop protocol to the reviewer's prompt. End your turn.
 3. Act on the reviewer alone: when bb wakes you for it, read `bb thread output <reviewer>`. Wake-ups from the worker's fix rounds while the reviewer runs need no action.
-   - `CLEAN`: the review passed. Run the acceptance checks.
-   - `ESCALATE` plus findings: tell the same worker to fix the remaining findings. Do not ask the user whether to continue.
+   - `CLEAN`: the review passed. Run the acceptance validation loop below.
+   - `ESCALATE` plus findings: tell the same worker to fix the remaining findings. Do not ask the user whether to continue. Then run the acceptance validation loop.
 
 Inside the loop, the reviewer checks the worker's diff. If there are defects, it sends them to the worker in `REVIEW round N/2 from thread:<reviewer id>`. The worker fixes only those findings, runs its checks, and replies `FIXED round N` (or `BLOCKED`) to the reviewer. The worker keeps its context, so it does not start over. The reviewer re-reviews. After round 2, if findings remain, it ends with `ESCALATE`.
 
@@ -49,7 +49,18 @@ In-process subagents cannot reach a sibling. That covers the Claude Agent tool, 
 
 If no reviewer is left, do not ask the user. Continue. Commit and propagate on the worker's verification, and say that independent review did not run.
 
-When the work is done and verified, commit, push, open a pull request, and merge. Do not ask permission. For the bb-setup repo, propagation is `~/src/bb-setup/scripts/sync.sh -m "<what changed>"` and then the propagate-setup-to-machines skill. An application repo propagates by merging the pull request. The only hold is an explicit sentence that the user is not allowed to merge before their decision, or not allowed to create pull requests before their decision. Do not infer a hold from silence, from the user not saying "please commit", or from a review being unavailable.
+## Acceptance validation loop (every provider)
+
+A clean review is not the end of the task. The orchestrator keeps going until every acceptance criterion and every Do and Don't is met.
+
+1. Checklist. Before the first `plan` or `contribute`, write a numbered checklist: every acceptance criterion, deliverable, and Do and Don't in the request. In a repository with `.archgate/`, add the governing ADRs' Do's and Don'ts. Put the checklist into every plan, contribute, and review assignment, and have the worker report each item as met or not, with evidence.
+2. Validate. After the review ends, check every item against the real result, not the worker's report. Exercise the changed functionality the way its user would: run the command, script, or app, call the endpoint, and re-run the decisive tests. Validate a simple change yourself. Otherwise spawn `explore` as the validator with the checklist. It makes no edits and reports each item as `PASS`, `FAIL`, or `UNVERIFIED`, with the command it ran and the output it saw. In-process, the validator is the explorer subagent.
+3. Loop. A `FAIL` or `UNVERIFIED` item means the task is not done. Send those items and their evidence to the worker that made the change (`bb thread tell <worker> --mode auto --message-file -`; SendMessage or `write_agent` in-process; yourself for a simple change). Spawn `contribute` with them only if that worker cannot be resumed. When the fix is reported, spawn `review` again with that worker, then validate again. Repeat until every item passes. Do not ask the user whether to continue.
+4. Change approach. If an item fails two validation rounds in a row, stop patching. Spawn `explore` for the root cause and `plan` for a new approach before the next `contribute`.
+5. Stop only at a genuine blocker: missing access or credentials, or a decision only the user can make. An item that cannot be checked without that access is such a blocker, not a reason to keep looping. Report which items pass and which stay open.
+6. Deliver. Commit, push, and propagate only after every item passes. When delivery deploys something, validate it again where it runs. End the final report with the checklist: each item, `PASS`, and its evidence.
+
+When every checklist item passes, commit, push, open a pull request, and merge. Do not ask permission. For the bb-setup repo, propagation is `~/src/bb-setup/scripts/sync.sh -m "<what changed>"` and then the propagate-setup-to-machines skill. An application repo propagates by merging the pull request. The only hold is an explicit sentence that the user is not allowed to merge before their decision, or not allowed to create pull requests before their decision. Do not infer a hold from silence, from the user not saying "please commit", or from a review being unavailable.
 
 ## Grok Build (`acp-grok`, formerly Cursor)
 

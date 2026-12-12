@@ -454,6 +454,16 @@ const ORCHESTRATOR_WAITING = [
   "Use bb thread wait <id> --timeout 4m only when you must block inside a turn, and repeat it rather than raising the timeout: the prompt cache expires after 5 minutes without a model call, and every wake-up after that re-sends the whole conversation at full price.",
 ].join(" ");
 
+// A clean review and a worker's report are claims. The orchestrator checks every acceptance
+// criterion and Do against the running result, and loops back to the worker until all pass.
+const ACCEPTANCE_LOOP = [
+  "Acceptance checklist: before the first plan or contribute, write a numbered checklist of every acceptance criterion, deliverable, and Do and Don't in the request (in a repository with .archgate/, add the governing ADRs' Do's and Don'ts). Put it in every plan, contribute, and review assignment, and have the worker report each item as met or not, with evidence.",
+  "Validation loop: after the review, check every checklist item against the real result, not the worker's report. Exercise the changed functionality the way its user would (run the command, script, or app; call the endpoint) and re-run the decisive tests. For a simple change, validate it yourself. Otherwise spawn explore as the validator with the checklist: it exercises the behavior, makes no edits, and reports each item as PASS, FAIL, or UNVERIFIED with the command it ran and the output it saw.",
+  "A FAIL or UNVERIFIED item means the task is not done. Send those items and their evidence to the worker that made the change (bb thread tell <worker> --mode auto --message-file -; yourself for a simple change), or spawn contribute with them if that worker cannot be resumed. When the fix is reported, spawn review again with that worker, then validate again. Repeat until every item passes. Do not ask the user whether to continue.",
+  "If an item fails two validation rounds in a row, stop patching: spawn explore for the root cause and plan for a new approach before the next contribute. Stop only at a genuine blocker (missing access or credentials, or a decision only the user can make), and report which items pass and which stay open. An item that cannot be checked without such access is that blocker, not a reason to loop.",
+  "Commit, push, and propagate only after every item passes. When delivery deploys something, validate it again where it runs. End the final report with the checklist: each item, PASS, and its evidence.",
+].join(" ");
+
 const INTERVIEWER_ASK_TOOL =
   "Ask through the AskUserQuestion tool (the question card), one question at a time, or at most three independent ones in one call. Never put a wall of questions in chat. Give 2-4 concrete options, put the one you recommend first and mark it, and let the user write their own answer. If the tool is missing, dismissed, or times out, ask that one question in your reply and end the turn.";
 
@@ -491,8 +501,9 @@ export function procedure(providerId: string, role: Role, spawned: SpawnedRecord
     "Do not name the model and do not say which agent it is. spawn reads that from the agent file.",
     "explore may use the terminal. contribute does every edit except the simple change you may make yourself.",
     "Spawned explore and contribute threads may spawn their own helpers; you read only their reports.",
-    "Review loop: spawn contribute first and read its report when bb wakes you. Then spawn review with worker set to the contribute thread id. The reviewer sends defects straight to that worker, which fixes them and replies, up to two rounds. A wake-up from the worker's fix round (output starting FIXED round or BLOCKED) while its reviewer is still running needs no action: end your turn again. Act on the reviewer's output alone: CLEAN, or ESCALATE with the findings left. On ESCALATE, tell the same worker to fix the remaining findings. Do not ask the user.",
+    "Review loop: spawn contribute first and read its report when bb wakes you. Then spawn review with worker set to the contribute thread id. The reviewer sends defects straight to that worker, which fixes them and replies, up to two rounds. A wake-up from the worker's fix round (output starting FIXED round or BLOCKED) while its reviewer is still running needs no action: end your turn again. Act on the reviewer's output alone: CLEAN, or ESCALATE with the findings left. On ESCALATE, tell the same worker to fix the remaining findings. Do not ask the user. CLEAN, or ESCALATE once its findings are fixed, ends the review, not the task: run the validation loop below.",
     "Each review runs on a provider other than the worker's. " + CHAIN_MOVE + " Use the replacement's report instead. If a reviewer ends in error and no such message comes, spawn review again with the same worker; spawn skips providers that are out of quota.",
+    ACCEPTANCE_LOOP,
     SPAWN_FALLBACK,
   ].join(" ");
 }
