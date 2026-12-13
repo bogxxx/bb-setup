@@ -356,10 +356,11 @@ describe("snapshot merge", () => {
 });
 
 describe("the report read on the server", () => {
-  test("keeps exactly the providers ai-usage printed; no local logins are added", () => {
+  test("keeps the providers ai-usage printed except Hermes; no local logins are added", () => {
     const raw = structuredClone(demoTeam);
     const providers = (r: Report) => r.team.providers.map((p) => p.provider).sort();
-    expect(providers(readTaken(raw))).toEqual(providers(readReport(structuredClone(raw))));
+    // Hermes is an agent harness, not a provider, so it is the one group dropped.
+    expect(providers(readTaken(raw))).toEqual(providers(readReport(structuredClone(raw))).filter((p) => p !== "hermes"));
   });
 });
 

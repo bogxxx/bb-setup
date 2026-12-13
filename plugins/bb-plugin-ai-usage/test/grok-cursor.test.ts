@@ -86,4 +86,33 @@ describe("Grok Build on the Cursor account", () => {
     expect(r.attention.length).toBe(1);
     expect(r.team.matrix.columns.map((c) => c.provider)).toEqual(["grok"]);
   });
+  test("a Grok login whose limit resets with the Grok Build card is that account and folds into it", () => {
+    const reset = "2027-01-09T11:14:46Z";
+    const r = report(
+      [account("df3cfe6b", { plan: "Pro+", users: 3, devices: ["mac", "oracle", "predator"], quota: { windows: [{ name: "month credits", percent: 19, resets_at: reset, main: true }], stale: false } as unknown as TeamAccount["quota"] })],
+      [
+        { provider: "cursor", name: "Cursor", tokens: 1_000 },
+        { provider: "grok", name: "df3cfe6b", tokens: 500 },
+      ],
+    );
+    const cursorCard = r.team.providers[0]!.accounts[0]!;
+    cursorCard.quota = { windows: [{ name: "auto", percent: 19, resets_at: "2027-01-09T11:14:00.000Z", main: true }], stale: false } as unknown as TeamAccount["quota"];
+    r.cost = r.cost ?? null;
+    if (r.cost !== null) {
+      r.cost.subscriptions.push({ provider: "grok", account: "df3cfe6b", name: "df3cfe6b", alias: null, plan_name: "Pro+", price_usd: null, state: "active", renews_at: null });
+      r.cost.without_price += 1;
+    }
+    const withoutPrice = r.cost?.without_price ?? 0;
+    foldGrokIntoCursor(r);
+    expect(r.team.providers.map((p) => p.provider)).toEqual(["cursor"]);
+    const card = r.team.providers[0]!.accounts[0]!;
+    expect(card.devices).toEqual(["mac", "oracle", "predator"]);
+    expect(card.users).toBe(3);
+    expect(r.team.matrix.columns.map((c) => c.provider)).toEqual(["cursor"]);
+    expect(r.team.matrix.columns[0]!.usage["7d"]).toBe(1_500);
+    if (r.cost !== null) {
+      expect(r.cost.subscriptions.some((s) => s.provider === "grok" && s.name === "df3cfe6b")).toBe(false);
+      expect(r.cost.without_price).toBe(withoutPrice - 1);
+    }
+  });
 });

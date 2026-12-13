@@ -1491,6 +1491,47 @@ function foldMatrixColumn(report: Report, provider: string, keepName: string, dr
 }
 
 /**
+ * `keep` takes `drop`'s devices, last activity, cost row and matrix column. A different login also adds its sessions,
+ * usage, burn and users; another reading of the same account (`sameAccount`) only raises the user count to the larger one.
+ * The quota is not touched; the caller decides which reading wins.
+ */
+function absorbAccount(report: Report, provider: string, keep: TeamAccount, drop: TeamAccount, dropProvider = provider, sameAccount = false): void {
+  if (sameAccount) {
+    // Another reading of one account: its usage is already the kept card's, and its people are not added again.
+    keep.users = Math.max(keep.users, drop.users);
+  } else {
+    keep.sessions += drop.sessions;
+    for (const period of PERIODS) keep.usage[period] += drop.usage[period];
+    if (keep.burn !== null || drop.burn !== null) keep.burn = addUsage(keep.burn ?? emptyUsage(), drop.burn ?? emptyUsage());
+    if (drop.devices.some((d) => !keep.devices.includes(d))) keep.users += drop.users;
+  }
+  for (const device of drop.devices) keep.devices = withDevice(keep.devices, device);
+  const later = drop.last_active_at !== null && (keep.last_active_at === null || Date.parse(drop.last_active_at) > Date.parse(keep.last_active_at));
+  if (later) keep.last_active_at = drop.last_active_at;
+  if (dropProvider === provider) {
+    foldCost(report, provider, keep.name, drop.name);
+    foldMatrixColumn(report, provider, keep.name, drop.name);
+  }
+}
+
+/** Reset instants of a quota's windows, in whole minutes. Two readings of one account share them; separate accounts do not. */
+function resetMinutes(quota: Quota | null): Set<number> {
+  const out = new Set<number>();
+  for (const w of quota?.windows ?? []) {
+    const t = Date.parse(w.resets_at ?? "");
+    if (Number.isFinite(t)) out.add(Math.floor(t / 60_000));
+  }
+  return out;
+}
+
+/** Both quotas report a window that resets within a minute of each other (one source may drop the seconds). */
+function shareReset(a: Quota | null, b: Quota | null): boolean {
+  const left = resetMinutes(a);
+  for (const minute of resetMinutes(b)) if (left.has(minute) || left.has(minute - 1) || left.has(minute + 1)) return true;
+  return false;
+}
+
+/**
  * An account named `unknown` with no quota is a Codex sign-in whose login could not be read. When its provider has
  * exactly one known login, that login absorbs the placeholder's sessions, usage, burn, devices and matrix column.
  * With none or with several, no login is guessed: the placeholder card goes and its matrix column stays.
@@ -1502,23 +1543,45 @@ export function foldUnknownLogins(report: Report): void {
     const logins = group.accounts.filter((a) => !isUnknownPlaceholder(a));
     const login = logins.length === 1 ? logins[0]! : null;
     for (const placeholder of placeholders) {
-      if (login !== null) {
-        login.sessions += placeholder.sessions;
-        for (const period of PERIODS) login.usage[period] += placeholder.usage[period];
-        if (login.burn !== null || placeholder.burn !== null) {
-          login.burn = addUsage(login.burn ?? emptyUsage(), placeholder.burn ?? emptyUsage());
-        }
-        if (placeholder.devices.some((d) => !login.devices.includes(d))) login.users += placeholder.users;
-        for (const device of placeholder.devices) login.devices = withDevice(login.devices, device);
-        const later = placeholder.last_active_at !== null && (login.last_active_at === null || Date.parse(placeholder.last_active_at) > Date.parse(login.last_active_at));
-        if (later) login.last_active_at = placeholder.last_active_at;
-        foldCost(report, group.provider, login.name, placeholder.name);
-        foldMatrixColumn(report, group.provider, login.name, placeholder.name);
-      }
+      if (login !== null) absorbAccount(report, group.provider, login, placeholder);
       group.accounts = group.accounts.filter((a) => a !== placeholder);
     }
   }
   report.team.providers = report.team.providers.filter((group) => group.accounts.length > 0);
+}
+
+/** Removes a provider's cost rows that match, keeping `without_price` in step. */
+function dropCostRows(report: Report, provider: string, matches: (name: string) => boolean): void {
+  const cost = report.cost;
+  if (cost === null) return;
+  cost.subscriptions = cost.subscriptions.filter((sub) => {
+    if (sub.provider !== provider || !(matches(sub.name) || matches(sub.account))) return true;
+    if (sub.price_usd === null) cost.without_price = Math.max(0, cost.without_price - 1);
+    return false;
+  });
+}
+
+/** Agent harnesses that run on other providers' keys. Their tokens are already counted under those providers. */
+const NOT_PROVIDERS = new Set(["hermes"]);
+
+/** Drops harness cards, matrix columns, cost rows and notices: Hermes is not a subscription. */
+export function dropNonProviders(report: Report): void {
+  report.team.providers = report.team.providers.filter((group) => !NOT_PROVIDERS.has(group.provider));
+  const matrix = report.team.matrix;
+  for (let i = matrix.columns.length - 1; i >= 0; i--) {
+    if (!NOT_PROVIDERS.has(matrix.columns[i]!.provider)) continue;
+    for (const row of matrix.rows) {
+      const cell = row.cells[i];
+      if (cell !== undefined) {
+        const gone = cell.usage;
+        row.usage = { today: row.usage.today - gone.today, "7d": row.usage["7d"] - gone["7d"], "30d": row.usage["30d"] - gone["30d"], "90d": row.usage["90d"] - gone["90d"] };
+      }
+      row.cells.splice(i, 1);
+    }
+    matrix.columns.splice(i, 1);
+  }
+  for (const provider of NOT_PROVIDERS) dropCostRows(report, provider, () => true);
+  report.attention = report.attention.filter((a) => a.provider === null || !NOT_PROVIDERS.has(a.provider));
 }
 
 /**
@@ -1529,15 +1592,19 @@ export function foldUnknownLogins(report: Report): void {
  */
 export function foldGrokIntoCursor(report: Report): void {
   const unread = (account: TeamAccount) => (account.quota?.windows.length ?? 0) === 0;
-  const dropped = new Set<string>();
+  const cursorAccounts = report.team.providers.find((group) => group.provider === "cursor")?.accounts ?? [];
+  const cursorCard = cursorAccounts.length === 1 ? cursorAccounts[0]! : null;
+  // A Grok reading whose limit resets at the same minute as the Grok Build card is that account, read by the Grok CLI.
+  const sameAsCursor = (account: TeamAccount) => cursorCard !== null && shareReset(account.quota, cursorCard.quota);
   for (const group of report.team.providers) {
     if (group.provider !== "grok") continue;
     for (const account of group.accounts) {
-      if (!unread(account)) continue;
-      dropped.add(account.name);
-      dropped.add(account.label);
+      if (cursorCard === null || !sameAsCursor(account)) continue;
+      absorbAccount(report, "cursor", cursorCard, account, "grok", true);
+      if (cursorCard.plan === null) cursorCard.plan = account.plan;
+      dropCostRows(report, "grok", (name) => name === account.name || name === account.label);
     }
-    group.accounts = group.accounts.filter((account) => !unread(account));
+    group.accounts = group.accounts.filter((account) => !unread(account) && !sameAsCursor(account));
   }
   report.team.providers = report.team.providers.filter((group) => group.accounts.length > 0);
   const kept = new Set(report.team.providers.filter((group) => group.provider === "grok").flatMap((group) => group.accounts.flatMap((a) => [a.name, a.label])));
@@ -1571,12 +1638,22 @@ export function foldGrokIntoCursor(report: Report): void {
   }
 }
 
-/** The whole name Gravity or Antigravity. An email is a real login, and the bare local part is not compared. */
+/** `unknown on opc` is ai-usage's name for an unreadable login seen under a second OS user: its base is `unknown`. */
+function fallbackBase(name: string): string {
+  const trimmed = name.trim();
+  const match = /^(gravity|antigravity|unknown) on \S+$/i.exec(trimmed);
+  return match !== null ? match[1]! : trimmed;
+}
+
+/**
+ * The whole name Gravity, Antigravity or unknown (the collector's name when it cannot read the Google email),
+ * alone or with ai-usage's "on <user>" suffix. An email is a real login, and the bare local part is not compared.
+ */
 function isAntigravityFallback(account: TeamAccount): boolean {
   const name = account.name.trim();
   if (isEmailName(name)) return false;
-  const lower = name.toLowerCase();
-  return lower === "gravity" || lower === "antigravity";
+  const lower = fallbackBase(name).toLowerCase();
+  return lower === "gravity" || lower === "antigravity" || lower === "unknown";
 }
 
 /** Both plans are set and differ. Null never blocks; surrounding space and case do not count. */
@@ -1624,6 +1701,35 @@ function foldFallbackQuota(login: TeamAccount, fallback: TeamAccount): void {
 }
 
 /**
+ * Fallback cards from different machines whose limits reset at the same minute are one Google account read on
+ * each machine. They become one card: the freshest reading leads, the others add their devices and usage, and
+ * ai-usage's "on <user>" suffix goes. Fallbacks with no shared reset stay apart.
+ */
+function mergeFallbacksBySharedReset(report: Report, group: { provider: string; accounts: TeamAccount[] }): void {
+  const fallbacks = group.accounts.filter((account) => isAntigravityFallback(account) && hasWindows(account.quota));
+  const freshest = [...fallbacks].sort((a, b) => observedAtMs(b.quota!) - observedAtMs(a.quota!) || Number(a.quota!.stale) - Number(b.quota!.stale));
+  const gone = new Set<TeamAccount>();
+  for (const keep of freshest) {
+    if (gone.has(keep)) continue;
+    for (const other of freshest) {
+      if (other === keep || gone.has(other) || plansConflict(keep.plan, other.plan) || !shareReset(keep.quota, other.quota)) continue;
+      absorbAccount(report, group.provider, keep, other, group.provider, true);
+      foldFallbackQuota(keep, other);
+      if (keep.plan === null) keep.plan = other.plan;
+      gone.add(other);
+    }
+    const base = fallbackBase(keep.name);
+    if (base !== keep.name && freshest.some((other) => other !== keep && gone.has(other))) {
+      foldMatrixColumn(report, group.provider, base, keep.name);
+      foldCost(report, group.provider, base, keep.name);
+      keep.name = base;
+      keep.label = base;
+    }
+  }
+  group.accounts = group.accounts.filter((account) => !gone.has(account));
+}
+
+/**
  * A card named Gravity or Antigravity is the unsigned name of the one Antigravity login. When the group
  * has exactly one real login, the card's devices join it and the later quota wins a shared window.
  * The page is rebuilt from raw readings, and a new machine must not create a second card of the one Google AI Pro account.
@@ -1633,13 +1739,14 @@ function foldFallbackQuota(login: TeamAccount, fallback: TeamAccount): void {
 export function foldAntigravityFallbacks(report: Report): void {
   for (const group of report.team.providers) {
     if (group.provider !== "antigravity") continue;
+    mergeFallbacksBySharedReset(report, group);
     const fallbacks = group.accounts.filter(isAntigravityFallback);
     const reals = group.accounts.filter((account) => !isAntigravityFallback(account));
     if (reals.length !== 1) continue;
     const login = reals[0]!;
     for (const fallback of fallbacks) {
       if (plansConflict(login.plan, fallback.plan)) continue;
-      for (const device of fallback.devices) login.devices = withDevice(login.devices, device);
+      absorbAccount(report, group.provider, login, fallback, group.provider, true);
       foldFallbackQuota(login, fallback);
       group.accounts = group.accounts.filter((account) => account !== fallback);
     }
@@ -1784,7 +1891,7 @@ export function mergeMeasured(
   const shownOn = known?.name || deviceName;
   const hosts = hostLabels(report, deviceName);
   for (const provider of measured.providers) {
-    if (provider.name.trim() === "") continue;
+    if (provider.name.trim() === "" || NOT_PROVIDERS.has(provider.provider)) continue;
     // A stale reading's window whose reset has passed says nothing now; a live reading keeps every window it reports.
     const now = Date.now();
     const parsedObserved = provider.observedAt !== undefined ? Date.parse(provider.observedAt) : NaN;

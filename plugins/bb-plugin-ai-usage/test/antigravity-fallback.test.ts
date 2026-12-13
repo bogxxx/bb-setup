@@ -287,4 +287,45 @@ describe("Antigravity fallback cards", () => {
       ["Antigravity", ["b"]],
     ]);
   });
+  test("unknown cards from three machines with the same resets become one card", () => {
+    const at = (h: number) => `2026-12-12T${String(h).padStart(2, "0")}:00:00.000Z`;
+    const report = antigravity([
+      account("unknown", { devices: ["bohdan.krechko@mac"], users: 1, last_active_at: at(23), quota: quota("mac", at(22), false, [win(GEMINI_WEEK, 10), win(GEMINI_5H, 38)]) }),
+      account("unknown on opc", { label: "unknown on opc@oracle", devices: ["opc@oracle"], users: 0, quota: quota("oracle", at(23), false, [win(GEMINI_WEEK, 9), win(GEMINI_5H, 37)]) }),
+      account("unknown on krech", { label: "unknown on krech@predator", devices: ["krech@predator"], users: 0, quota: quota("predator", at(21), true, [win(GEMINI_WEEK, 5), win(GEMINI_5H, 17)]) }),
+    ]);
+    foldAntigravityFallbacks(report);
+    const accounts = report.team.providers.find((p) => p.provider === "antigravity")!.accounts;
+    expect(accounts).toHaveLength(1);
+    const card = accounts[0]!;
+    expect(card.name).toBe("unknown");
+    expect(card.label).toBe("unknown");
+    expect([...card.devices].sort()).toEqual(["bohdan.krechko@mac", "krech@predator", "opc@oracle"]);
+    expect(card.users).toBe(1);
+    expect(card.last_active_at).toBe(at(23));
+    // The freshest reading (oracle, 23:00) leads.
+    expect(card.quota!.observed_at).toBe(at(23));
+    expect(card.quota!.windows.find((w) => w.name === GEMINI_5H)!.percent).toBe(37);
+  });
+
+  test("unknown cards with different resets stay apart", () => {
+    const other = { ...win(GEMINI_5H, 50), resets_at: "2027-02-01T00:00:00.000Z" };
+    const report = antigravity([
+      account("unknown", { devices: ["a"], quota: quota("a", "2026-12-12T22:00:00.000Z", false, [win(GEMINI_5H, 10)]) }),
+      account("unknown on b", { devices: ["b"], quota: quota("b", "2026-12-12T22:00:00.000Z", false, [other]) }),
+    ]);
+    foldAntigravityFallbacks(report);
+    expect(report.team.providers.find((p) => p.provider === "antigravity")!.accounts.map((a) => a.name)).toEqual(["unknown", "unknown on b"]);
+  });
+
+  test("an unknown on <user> card folds into the one real login", () => {
+    const report = antigravity([
+      account("krechko.bogdan", { devices: ["oracle"], quota: quota("oracle", "2026-12-12T22:00:00.000Z", false, [win(GEMINI_5H, 10)]) }),
+      account("unknown on krech", { devices: ["krech@predator"], quota: quota("predator", "2026-12-12T21:00:00.000Z", false, [win(GEMINI_5H, 20)]) }),
+    ]);
+    foldAntigravityFallbacks(report);
+    const accounts = report.team.providers.find((p) => p.provider === "antigravity")!.accounts;
+    expect(accounts.map((a) => a.name)).toEqual(["krechko.bogdan"]);
+    expect(accounts[0]!.devices).toEqual(["oracle", "krech@predator"]);
+  });
 });
