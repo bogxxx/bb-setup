@@ -1,16 +1,62 @@
 # Custom bb server build on oracle
 
-The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.51.0-custom-d410f427-picker-fix2` (package version `0.51.0+d410f427.pickerfix2`).
-
-`app-versions/0.51.0-custom-d410f427-ctx-copilot` is `0.51.0-custom-d410f427-ctx-suffix` plus one picker change: Copilot `-standard` model ids share a context control with the long-window id. The Copilot launcher reads `maxPromptTokens` (the old field was `contextMax`).
+The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.52.0-custom-546a02f8` (package version `0.52.0+546a02f8`) since 2026-12-13.
 
 | | |
 |---|---|
-| Running | `app-versions/0.51.0-custom-d410f427-picker-fix2` (package version `0.51.0+d410f427.pickerfix2`). |
-| Rollback targets | `0.51.0-custom-d410f427-picker-fix` (previous running build, pickerfix1). Then `0.51.0-custom-d410f427-ctx-hold`, `0.51.0-custom-d410f427-ctx-suffix`, `0.51.0` (stock npm `bb-app` 0.51.0), `0.51.0-custom-d410f427-ctx-meter`, `0.51.0-custom-d410f427-ctx`, `0.51.0-custom-d410f427`. Older: `app-versions/0.50.1+copilot-mcp-warn` (previous live build: 0.50.1 + sidebar fixes + Copilot warning fix; still has acp-cursor), `0.50.1-sidebar-nesting-9`, `0.50.1-sidebar-nesting-8`, `0.50.1` (stock 0.50.1). Switch back with `scripts/switch-bb-app-version.sh <name>`. A pre-switch backup (bb.db copy, plugin DB snapshots, unit file) is in `~/backups/bb-upgrade-0.51.0-20261209T012310Z/`. |
-| Base | get-bb/bb tag `desktop-v0.51.0` (`2f766f523f`, package 0.51.0) |
-| Source | fork `bogxxx/bb`, branch `custom-0.51.0`, tip `09db9ca14`. On top of `d410f4272`: `8719c3b51` (occupied count is `_meta.totalTokens`, selected window including `[context=]`, no session-start used 0) and `09db9ca14` (`session/set_model` and `session/set_config_option` receive the full `[context=]` id, and a prompt result with no modelId keeps that selected window). The branch also has `6adf5ddee` (sidebar port) and `d410f4272` (Copilot MCP warning fix). The version bump to `0.51.0+d410f427` in `packages/bb-app/package.json` is not committed, as in earlier deploys. The older 0.50.1 line is branch `deploy/sidebar-archived-paste-title` (tip `b9bfefcf`, `bohdan-krechko-akerbp/bb` `main` matches it). |
-| Unit | `~/.config/systemd/user/bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service`; its `ExecStart` names the app version |
+| Running | `app-versions/0.52.0-custom-546a02f8` (package version `0.52.0+546a02f8`). |
+| Base | get-bb/bb tag `desktop-v0.52.0` (`d7a3c5d715`, package 0.52.0) |
+| Source | fork `bogxxx/bb`, branch `custom-0.52.0`, tip `546a02f840`. Build tree on oracle: `~/src/bb-fork`. |
+| Rollback targets | `0.52.0` (stock npm `bb-app` 0.52.0; same schema, plain switch). `0.51.0-custom-d410f427-picker-fix2` and every older 0.51/0.50 directory **only together with a bb.db restore**: 0.52 migrated bb.db, and 0.51 crash-loops on it with `no such column: plugins.enabled_follows_default`. Pre-switch backup (bb.db.zst, plugin DBs, unit file): `~/backups/bb-upgrade-0.52.0-20261213T022516Z/`. Restoring it loses everything written since 2026-12-13 02:25 UTC. |
+| Unit | `~/.config/systemd/user/bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service`; its `ExecStart` names the app version. The unit's cgroup also holds every agent thread running on oracle (`KillMode=control-group`), so run the switch with `systemd-run --user --collect /bin/bash ~/src/bb-setup/scripts/switch-bb-app-version.sh <name>`, never from the agent shell directly. |
+
+## 0.52.0 port (2026-12-13)
+
+Commits on `desktop-v0.52.0`, all in `bogxxx/bb` `custom-0.52.0`:
+
+| Commit | What |
+|---|---|
+| `9f8f4c4907` | Sidebar fixes (fork PRs #1 to #4: archived children, order and forks, snoozed trees, hidden-row marker). Conflicts in `cached-thread.ts`, `sidebar-thread-entries.ts`, `plugin-sidebar-hooks.ts` (merged with upstream's scoped, paginated and compact sidebar pages) and `useSidebarThreadReveal.ts`. |
+| `40b233d999` | Copilot bb-bridge MCP warning filter. |
+| `baa1343ca2` | Grok context meter from `_meta.totalTokens`. It sits next to upstream's new `emitPromptTokenUsage`; both are kept. |
+| `3cdb3468b5` | Grok receives the full `[context=]` model id. |
+| `c010b62d99` | Copilot Agent, Permissions and Allow All hidden (categories `_agent`, `permissions`, id `allow_all`, picker-fix2). `displayName` overlay in `appendCustomModels`, and a `[context=]` id placed after its bare id, inheriting reasoning, tiers and session options from it. |
+| `546a02f840` | Model picker: one row per model with a Context control, Copilot `-standard` ids share the control, held controls keyed on provider, preview and model (picker-fix1), mobile list floor `min-h-32` (picker-fix2). |
+
+Changed or dropped while porting:
+
+- The picker hover fix is now the removal of provider-tab hover/focus prefetch, which is what caused the hover selection in 0.52. Clicking still selects; hovering does nothing.
+- The hold is a React state reconcile (`reconcileHeldMenuControls`) instead of ref writes during render, because the 0.52 app runs the React compiler.
+- Dropped: the `supportedReasoningEfforts` field on picker options. Nothing read it.
+- Nothing became redundant upstream. Pasted-text titles were already upstream in 0.51.
+
+Tests on the branch: thread-list 427 pass; app pickers, plugin, hooks and lib 2706 pass (300 files); provider-bridge-acp 753 pass; server `execution-options` 35 pass. Typecheck passes for app, server, provider-bridge-acp and thread-list. oxlint (`bb(no-comments)`) and oxfmt are clean on the changed files.
+
+Package: stock `bb-app@0.52.0` copied to `0.52.0-custom-546a02f8`, with `app/dist`, `server/dist/start-server.js`, provider-acp `host.js`, `server.js` and `host.meta.json` (`artifactDigest` matches the new `host.js`), thread-list `dist/app.js`, and `package.json` version `0.52.0+546a02f8` replaced.
+
+### Outage during the switch
+
+The switch to 0.52 succeeded at 02:28 UTC, but the switch script then rolled back to 0.51. The wrapper that launched it set a PATH without `/usr/sbin`, so `ss` was missing and the script's port check always failed. 0.52 had already migrated bb.db, so 0.51 crash-looped (`no such column: plugins.enabled_follows_default`) from about 02:28 to 18:39 UTC: about 16 hours down and 14,812 restarts. The unit was pointed back at `0.52.0-custom-546a02f8` at 18:39. `scripts/switch-bb-app-version.sh` now sets a full PATH itself, checks the port with `curl` on `/api/v1/system/version` before falling back to `ss`, and warns that a rollback across a migration needs bb.db restored.
+
+### Verification (2026-12-13, after 18:39 UTC)
+
+| Check | Result |
+|---|---|
+| Version | `/api/v1/system/version` `currentVersion` is `0.52.0+546a02f8`. |
+| Providers | `bb provider list`: claude-code, codex, acp-grok, acp-hermes-agent, acp-github-copilot-cli, acp-github-copilot-sopra, acp-antigravity. |
+| Logs | No digest or artifact errors. Only "Host is not connected" and protocol-mismatch refusals from older daemons while they auto-updated. All hosts connected except IAV-P-STD02-1. |
+| Grok Build picker | One `Grok 4.7` row, Context `256K`/`500K`, Reasoning `Low`/`Medium`/`High`/`Extra High`. |
+| Hover | Hovering `GPT-6.2 Sol` and clicking Context left the model on Grok 4.7 Medium. |
+| SopraSteria Copilot | Model and Reasoning sections only; no Agent, Permissions or Allow All. Personal Copilot on oracle still shows "Could not load models" (known, not a regression). |
+| Mobile 412x839 | Model list has `min-h-32`, 179 px tall, scrolls (scrollHeight 2240); Context shown. |
+| Archived view | With Archived on (prefs overridden in the test tab only, user prefs untouched): 12 hidden markers, archived children nest under their parent (padding 32 under 8). |
+| Test threads | acp-grok (`grok-4.7[context=500k]`) and claude-code (`claude-haiku-5-5`) threads on oracle replied `SMOKE-OK`; both archived. |
+
+Browser checks ran in headless Chrome on the MacBook against oracle's Tailscale address. oracle's Playwright Chromium cannot start (missing `libatk`).
+
+## Previous build: 0.51.0 custom
+
+Until 2026-12-13 the server ran `app-versions/0.51.0-custom-d410f427-picker-fix2` (package version `0.51.0+d410f427.pickerfix2`), base `desktop-v0.51.0` (`2f766f523f`), source fork `bogxxx/bb` branch `custom-0.51.0`. Its other directories (`picker-fix`, `ctx-hold`, `ctx-suffix`, `ctx-copilot`, `ctx-meter`, `ctx`, `d410f427`, stock `0.51.0`) and the 0.50.1 ones stay in `app-versions/`. The sections below describe that line.
 
 ## Stock npm 0.51.0 (2026-12-09)
 
@@ -54,6 +100,8 @@ On 2026-12-07, with the server stopped, 15 `parent_thread_id` values were backfi
 Backup and rollback are on oracle in `~/.bb-machines/bogxxx.getbb.app/backups/bbfix6-20261207101952/` (`bb.db.backup` and `rollback.sql`). To roll back, stop the server and run `sqlite3 -bail ~/.bb-machines/bogxxx.getbb.app/bb.db < rollback.sql`. It is safe to run twice.
 
 ## Rebuild
+
+0.52 line: on oracle in `~/src/bb-fork` (branch `custom-0.52.0`). pnpm 12 runs through corepack (`corepack pnpm`, `COREPACK_ENABLE_DOWNLOAD_PROMPT=0`), and Node 26 needs `NODE_OPTIONS=--no-experimental-webstorage` for tests. Keep the build polite on oracle (`nice`, limited turbo concurrency). Push to the fork with `gh auth token --user bogxxx`; never `gh auth switch`. The steps below are the older Mac flow for the 0.50 line; the bundle list and version bump still apply.
 
 On the Mac. Build from fork `main`, which matches the deployed tip. The current build tree is `~/src/bb-deploy-paste-title` (branch `deploy/sidebar-archived-paste-title`, tip `b9bfefcf`, nothing uncommitted).
 
@@ -165,11 +213,11 @@ The same diffs are in [`patches/grok-context-meter/`](../patches/grok-context-me
 
 ## Grok Build on oracle (2026-12-09)
 
-0.51.0 has no Cursor provider; `acp-grok` (Grok Build) is its replacement. Installed with the official script from https://x.ai/cli/install.sh: grok 1.0.106 (aarch64) in `~/.grok/`, symlink `~/.local/bin/grok` (already in the bb unit's PATH; no unit edit or restart). Sign in with `grok login --device-code`. The Wispr Flow automation needs `grok mcp login wispr-flow` separately, since Grok does not reuse Cursor's MCP token. Do not run `cursor-agent update --channel grok`: it would replace the cursor-agent and agent binaries. Old Wispr settings (acp-cursor, grok-4.7, high) and the restore command are in /workspace/bb-setup/RUNBOOK.md on the CTO box.
+0.51.0 has no Cursor provider; `acp-grok` (Grok Build) is its replacement. On 2026-12-09 oracle got grok 1.0.106 from the x.ai installer (`~/.grok/`, symlink `~/.local/bin/grok`). That was wrong: the x.ai build lists only Grok models. oracle now runs the unified build (`grok 2.0.15 ... [unified]` on 2026-12-13). The right install is Cursor's unified build: `cursor-agent login`, `cursor-agent update --channel grok`, then `grok login --device-auth` with the Cursor account; `grok --version` ends in `[unified]` and the model list includes Claude, GPT and Gemini. Never use the x.ai installer. The onboard-bb-machine skill ("Grok Build") has the steps and the rollback (`cursor-agent update --channel cursor`). The Wispr Flow automation needs `grok mcp login wispr-flow` separately, since Grok does not reuse Cursor's MCP token. Old Wispr settings (acp-cursor, grok-4.7, high) and the restore command are in /workspace/bb-setup/RUNBOOK.md on the CTO box.
 
 ## Cursor → Grok Build migration (2026-12-09, later)
 
-- `grok` 1.0.106 installed with the official installer on MacBook (`~/.grok`, links in `~/.local/bin`; the installer re-pointed `~/.local/bin/agent` to grok, `cursor-agent` is unchanged) and on Old AkerBP VM (Windows, `%USERPROFILE%\.grok\bin`). Both signed in with `grok login --device-auth`. predator, grok-box and IAV-P-STD02-1 were offline: install and sign in when they reconnect (see the onboard-bb-machine skill, "Grok Build").
+- `grok` 1.0.106 installed with the x.ai installer (wrong, see above; reinstall as the unified build) on MacBook (`~/.grok`, links in `~/.local/bin`; the installer re-pointed `~/.local/bin/agent` to grok, `cursor-agent` is unchanged) and on Old AkerBP VM (Windows, `%USERPROFILE%\.grok\bin`). Both signed in with `grok login --device-auth`. predator, grok-box and IAV-P-STD02-1 were offline: install and sign in when they reconnect (see the onboard-bb-machine skill, "Grok Build").
 - role-picker 0.1.20 maps the Cursor chains to `acp-grok`: explore and contribute on `grok-4.7` xhigh with the cantrip files; plan on Antigravity Neon (mode=plan), then Grok xhigh; review on Antigravity Neon, then Copilot Sol, then Grok xhigh. The Claude review chain's last step is Grok instead of Cursor.
 - oracle: `grok mcp add wispr-flow https://api.wisprflow.ai/connect/mcp` (user scope, `~/.grok/config.toml`), then `grok mcp login wispr-flow`. The login redirects to a random `127.0.0.1:<port>/callback` on oracle; finish it by curling the browser's final redirect URL there.
 - Automation `auto_kxzgslkdljk` (Wispr Flow Meetings Sync) moved to `acp-grok` / `grok-4.7` / high, environment `env_qtqi8a43rn` kept; its prompt names `grok mcp login wispr-flow`. Note that `bb automation update --provider/--model/--prompt` resets the environment to project-default, so pass `--environment` again afterwards.

@@ -102,14 +102,18 @@ The launcher gives Copilot the token of the gh account `bohdan-krechko-akerbp` (
 
 ### Grok Build (replaces Cursor)
 
-bb 0.51.0 dropped the Cursor provider; Grok Build (`acp-grok`) replaces it and needs the `grok` CLI on the machine. Use the official installer, then sign in with the device flow (the user approves the code in the browser):
+bb 0.51.0 dropped the Cursor provider; Grok Build (`acp-grok`) replaces it and needs the `grok` CLI on the machine. Install Cursor's unified Grok build through the Cursor CLI, then sign in with the device flow using the Cursor account (the user approves the code in the browser):
 
 ```powershell
-irm https://x.ai/cli/install.ps1 | iex          # Windows; macOS/Linux: curl -fsSL https://x.ai/cli/install.sh | bash
-grok login --device-auth
+cursor-agent login                      # install the Cursor CLI from cursor.com first if it is missing
+cursor-agent update --channel grok      # points agent, grok and cursor-agent at ~/.grok/bin/agent-host
+grok login --device-auth                # sign in with the Cursor account (cursor.com)
+grok --version                          # must end in [unified]
 ```
 
-The installer puts `grok`, `agent` and `gork` in `~/.grok/bin` (and links them from `~/.local/bin` on macOS/Linux), so `agent` now starts Grok; `cursor-agent` is left alone. Do not run `cursor-agent update --channel grok`. Check with `bb provider models acp-grok --machine <name>`: it lists `grok-4.7`; `missing_executable` means grok is not on the daemon's PATH, `auth_required` means it is not signed in.
+Roll back with `cursor-agent update --channel cursor`.
+
+Never use the x.ai installer (`https://x.ai/cli/install.sh` / `install.ps1`): its build lists only Grok models, while Cursor's unified build offers the Cursor catalog (Claude, GPT, Gemini and Grok) that the role chains pin. Check with `bb provider models acp-grok --machine <name>`: it must list `grok-4.7` and also non-Grok models such as `claude-opus-5-5` and `gemini-4-neon`; only Grok models means the x.ai build is installed, `missing_executable` means grok is not on the daemon's PATH, `auth_required` means it is not signed in.
 
 ## 5. bb-setup: Copilot launcher, skills and agent files
 

@@ -13,7 +13,7 @@
     },
     {
       "id": "ai-usage",
-      "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-ai-usage",
+      "source": "repo:plugins/bb-plugin-ai-usage",
       "enabled": true
     },
     {
@@ -63,7 +63,7 @@
     },
     {
       "id": "resource-monitor",
-      "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-resource-monitor",
+      "source": "repo:plugins/bb-plugin-resource-monitor",
       "enabled": true
     },
     {
@@ -74,17 +74,17 @@
     },
     {
       "id": "storage-cleaner",
-      "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-storage-cleaner",
+      "source": "repo:plugins/bb-plugin-storage-cleaner",
       "enabled": true
     },
     {
       "id": "superhuman",
-      "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-superhuman",
+      "source": "repo:plugins/bb-plugin-superhuman",
       "enabled": true
     },
     {
       "id": "thread-board",
-      "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-thread-board",
+      "source": "repo:plugins/bb-plugin-thread-board",
       "enabled": true
     },
     {
@@ -103,15 +103,19 @@
     "bb--git": true,
     "bb--github-pr-status": true,
     "bb--github-star": true,
+    "bb--harness": true,
     "bb--mcp": false,
+    "bb--mcp-gateway": true,
     "bb--prompt-library": true,
     "bb--provider-usage": true,
     "bb--server-switcher": false,
+    "bb--skills": true,
     "bb--storage-retention": false,
     "bb-account": true,
     "bb-ai": true,
     "bb-guide": true,
     "browser-automation": true,
+    "bulk-reply": true,
     "concurrency-limit": true,
     "connect": true,
     "custom-instructions": true,
