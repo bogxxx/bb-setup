@@ -55,6 +55,42 @@ The switch to 0.52 succeeded at 02:28 UTC, but the switch script then rolled bac
 
 Browser checks ran in headless Chrome on the MacBook against oracle's Tailscale address. oracle's Playwright Chromium cannot start (missing `libatk`).
 
+## Shrinking the custom build (2026-12-13)
+
+Goal: stop rebasing a custom bb every release. Each fix moves to something this repo owns, or upstream, and leaves the fork when the replacement is live. Findings from a code read of `custom-0.52.0` (`@thread:thr_q7nfxq7z82`):
+
+| Fix | Where it can live | Status |
+|---|---|---|
+| Copilot Agent, Permissions, Allow All hidden (`c010b62d99`, filter half) | `copilot-acp` launcher | **Done**, see below. Drop from the fork at the next rebuild. |
+| Copilot bb-bridge policy warning (`40b233d999`, warning filter) | `copilot-acp` launcher | **Done**, see below. Drop the filter at the next rebuild. Check first whether the same commit also stops offering bb-bridge to Copilot (`tool-proxy-mcp.ts` `shouldRegisterAcpBridgeMcpServer`); that part is a behaviour change, not a filter. |
+| Grok model names | A `grok` wrapper earlier on the daemon's PATH (`acp-grok` is reserved, so `customAgents` cannot override it) | Possible, not started. |
+| Grok meter numbers and full `[context=]` id | Same wrapper, rewriting usage and `currentModelId` | Possible but fragile (token accounting would count occupied tokens as input). Not started. |
+| One Grok row with a Context control, all picker fixes | Core app code, no plugin or config hook | Stays custom until upstream. |
+| Sidebar nesting | Core queries (parent anchors, snoozed subtrees, uncapped archived) are not in the Plugin SDK; a plugin can replace the list (`experimental_threadList`) but not get the data | Stays custom until upstream. |
+
+Upstream (`get-bb/bb` `CONTRIBUTING.md`): outside PRs need an author in `.github/APPROVED_CONTRIBUTORS`, a linked issue, and maintainer sign-off for features and UI; `pr-gate.yml` closes the rest. This account is not approved, so the path is issues first. Upstream PR #9289 (Grok prompt-usage fallback, merged after the 0.52 base) overlaps `baa1343ca2`; expect a conflict at the next rebase.
+
+### Copilot options and bb-bridge warning in copilot-acp
+
+`bb/bin/copilot-acp.mjs` now:
+
+- Removes every config option with id `agent` or `allow_all`, or category `_agent` or `permissions`, from session replies and `config_option_update` notifications. allow_all is still read first and turned off in Copilot exactly as before (same queueing and fail-closed rules); bb just never sees the option.
+- Drops an `agent_message_chunk` whose whole text is Copilot's MCP policy warning naming only `bb-bridge` (`Warning: 1 MCP server was blocked by policy: 'bb-bridge'`; same regex and name parsing as the fork's `classifyAcpMcpPolicyWarning`). A warning that names any other server, or sits inside other text, still reaches bb.
+- Copilot's slash commands `/allow-all` and `/permissions` are still listed. Typing them is the gap noted in the allow_all section.
+
+Tests: `node --test scripts/test_copilot_acp.mjs`, 31 pass on Windows (8 new: permissions category, three dropped warnings, three passed-through warnings, byte-for-byte line with nothing to hide).
+
+Live check on predator, Copilot CLI 1.0.125, through a logging pass-through between the launcher and Copilot:
+
+| Check | Result |
+|---|---|
+| Copilot's `session/new` reply | `mode`, `model`, `reasoning_effort`, `contextTier`, `agent/_agent`, `allow_all/permissions=off` |
+| What bb receives | `mode`, `model`, `reasoning_effort`, `contextTier` |
+| `session/set_config_option allow_all=on` | Copilot reported `on`; the launcher sent its own off request at once; Copilot settled on `off`; bb's reply had no allow_all |
+| stderr | Empty |
+
+The bb-bridge warning was not reproduced live: this account's policy does not block bb-bridge.
+
 ## Model picker: instant provider and model switching (2026-12-13)
 
 Running build `app-versions/0.52.0-custom-c5e89c00` (package version `0.52.0+c5e89c00`). Rollback: `systemd-run --user --collect /bin/bash ~/src/bb-setup/scripts/switch-bb-app-version.sh 0.52.0-custom-546a02f8`. No database or server change is involved in either direction.

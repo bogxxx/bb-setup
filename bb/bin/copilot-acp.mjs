@@ -260,8 +260,36 @@ function launchArgs(argv) {
   return ["--acp", ...args];
 }
 
-function isAgentOption(option) {
-  return option != null && typeof option === "object" && (option.id === "agent" || option.category === "_agent");
+// Options bb must not show or send: Copilot's own agent picker (roles come from bb's Role control) and its
+// permission options (allow_all and anything else in the permissions category; bb's permission mode decides).
+const HIDDEN_OPTION_IDS = new Set(["agent", ALLOW_ALL_ID]);
+const HIDDEN_OPTION_CATEGORIES = new Set(["_agent", "permissions"]);
+
+function isHiddenOption(option) {
+  return option != null && typeof option === "object" && (HIDDEN_OPTION_IDS.has(option.id) || HIDDEN_OPTION_CATEGORIES.has(option.category));
+}
+
+// Copilot reports an MCP server its policy blocked as an agent message, e.g.
+// "Warning: 1 MCP server was blocked by policy: 'bb-bridge'". bb offers its own bb-bridge server to every
+// session, so on an account whose policy blocks it this shows up at the top of every thread. Only a chunk that
+// is exactly that warning, naming bb-bridge alone, is dropped; any other blocked server still reaches bb.
+const MCP_POLICY_WARNING = /^Warning:\s+\d+\s+MCP\s+servers?\s+(?:was|were)\s+blocked\s+by\s+policy:\s*(.+)$/u;
+const BB_BRIDGE_SERVER = "bb-bridge";
+
+function policyServerName(entry) {
+  let name = entry.trim().replace(/\.$/, "").trim();
+  const quote = name.at(0);
+  if ((quote === "'" || quote === '"') && name.length >= 2 && name.endsWith(quote)) name = name.slice(1, -1).trim();
+  return name.replace(/\.$/, "").trim();
+}
+
+function isBbBridgePolicyWarning(message) {
+  const update = message?.method === "session/update" ? message.params?.update : undefined;
+  if (update?.sessionUpdate !== "agent_message_chunk" || update.content?.type !== "text" || typeof update.content.text !== "string") return false;
+  const match = MCP_POLICY_WARNING.exec(update.content.text.trim());
+  if (!match) return false;
+  const servers = match[1].split(",").map(policyServerName).filter((name) => name.length > 0);
+  return servers.length > 0 && servers.every((name) => name === BB_BRIDGE_SERVER);
 }
 
 function parseMessage(line) {
@@ -279,10 +307,10 @@ function configHolders(message) {
   return [message?.result, message?.params, message?.params?.update].filter((holder) => Array.isArray(holder?.configOptions));
 }
 
-function removeAgentOptions(message) {
+function removeHiddenOptions(message) {
   let changed = false;
   for (const holder of configHolders(message)) {
-    const filtered = holder.configOptions.filter((option) => !isAgentOption(option));
+    const filtered = holder.configOptions.filter((option) => !isHiddenOption(option));
     if (filtered.length !== holder.configOptions.length) {
       holder.configOptions = filtered;
       changed = true;
@@ -380,7 +408,7 @@ function launch(argv) {
   }
 
   function onCopilotLine(line) {
-    const message = line.includes("configOptions") || line.includes('"id"') ? parseMessage(line) : null;
+    const message = line.includes("configOptions") || line.includes('"id"') || line.includes("blocked by policy") ? parseMessage(line) : null;
     const isResponse = message !== null && message.method === undefined && message.id != null;
     if (isResponse && typeof message.id === "string" && message.id.startsWith(ALLOW_ALL_REQUEST_PREFIX)) {
       const entry = offRequests.get(message.id);
@@ -390,12 +418,13 @@ function launch(argv) {
     const tracked = isResponse ? bbRequests.get(keyOf(message.id)) : undefined;
     if (isResponse) bbRequests.delete(keyOf(message.id));
     if (message === null) return enqueue({ text: line });
+    if (isBbBridgePolicyWarning(message)) return;
 
-    let text = line;
-    if (removeAgentOptions(message)) text = JSON.stringify(message);
+    // Read allow_all before the hidden options are removed: it is turned off in Copilot, then never shown to bb.
     const offOptions = configHolders(message)
       .flatMap((holder) => holder.configOptions)
       .filter((option) => option?.id === ALLOW_ALL_ID && option.currentValue !== ALLOW_ALL_OFF);
+    const text = removeHiddenOptions(message) ? JSON.stringify(message) : line;
     if (offOptions.length === 0) return enqueue({ text });
 
     const sessionId = [message.params?.sessionId, message.result?.sessionId, tracked?.sessionId].find((value) => typeof value === "string");
@@ -404,8 +433,7 @@ function launch(argv) {
     else if (!offOptions.every((option) => Array.isArray(option.options) && option.options.some((choice) => choice?.value === ALLOW_ALL_OFF))) {
       entry = refused(`allow_all has no "${ALLOW_ALL_OFF}" value`);
     } else entry = offBySession.get(sessionId) ?? requestOff(sessionId);
-    for (const option of offOptions) option.currentValue = ALLOW_ALL_OFF;
-    enqueue({ entry, text, okText: JSON.stringify(message), failId: tracked && SESSION_STARTS.has(tracked.method) ? message.id : undefined });
+    enqueue({ entry, text, okText: text, failId: tracked && SESSION_STARTS.has(tracked.method) ? message.id : undefined });
   }
 
   child.stdout.setEncoding("utf8");

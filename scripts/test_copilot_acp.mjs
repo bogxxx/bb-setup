@@ -1,4 +1,5 @@
-// Tests for bb/bin/copilot-acp.mjs: turning Copilot's allow_all off, and the stdin/stdout handling around it.
+// Tests for bb/bin/copilot-acp.mjs: turning Copilot's allow_all off, hiding its agent and permission options and
+// the bb-bridge policy warning from bb, and the stdin/stdout handling around it.
 // Run with: node --test scripts/test_copilot_acp.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -30,6 +31,8 @@ const allowAllOption = (value) => ({
   options: ["off", "auto", "on"].map((choice) => ({ value: choice, name: choice })),
 });
 const optionValue = (message, id) => message.result.configOptions.find((option) => option.id === id)?.currentValue;
+const optionIds = (options) => options.map((option) => option.id);
+const chunk = (text) => JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "sess-new", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
 
 async function until(check, what, ms = 5000) {
   const deadline = Date.now() + ms;
@@ -87,12 +90,12 @@ function startLauncher(t, fakeEnv = {}, launcherEnv = {}) {
   };
 }
 
-test("session/new with allow_all on is answered with allow_all off", async (t) => {
+test("session/new with allow_all on: Copilot gets allow_all off, bb never sees the option", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "on" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   const response = await run.reply(1);
   assert.equal(response.result.sessionId, "sess-new");
-  assert.equal(optionValue(response, "allow_all"), "off");
+  assert.equal(optionValue(response, "allow_all"), undefined);
   const requests = run.setConfigRequests();
   assert.equal(requests.length, 1);
   assert.match(requests[0].id, /^copilot-acp\/allow-all\//);
@@ -101,11 +104,11 @@ test("session/new with allow_all on is answered with allow_all off", async (t) =
 });
 
 for (const value of ["on", "auto", "off"]) {
-  test(`session/load with allow_all ${value} is answered with allow_all off`, async (t) => {
+  test(`session/load with allow_all ${value}: turned off in Copilot, hidden from bb`, async (t) => {
     const run = startLauncher(t, { FAKE_ALLOW_ALL: value });
     run.write(rpc(1, "session/load", { sessionId: "sess-old", cwd: "/", mcpServers: [] }));
     const response = await run.reply(1);
-    assert.equal(optionValue(response, "allow_all"), "off");
+    assert.equal(optionValue(response, "allow_all"), undefined);
     const requests = run.setConfigRequests();
     if (value === "off") {
       assert.equal(requests.length, 0);
@@ -116,16 +119,23 @@ for (const value of ["on", "auto", "off"]) {
   });
 }
 
-test("allow_all already off: no request, and the line reaches bb byte for byte", async (t) => {
+test("allow_all already off: no request, and the option is still hidden from bb", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "off", FAKE_OMIT_AGENT: "1" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
-  await run.reply(1);
+  const response = await run.reply(1);
   assert.equal(run.setConfigRequests().length, 0);
-  const sent = run.log().filter((entry) => entry.out !== undefined).map((entry) => entry.out).find((line) => parse(line)?.id === 1);
-  assert.equal(run.out[0], sent);
+  assert.deepEqual(optionIds(response.result.configOptions), ["model"]);
 });
 
-test("a later config_option_update with allow_all on is turned off and rewritten", async (t) => {
+test("a line with nothing to hide reaches bb byte for byte", async (t) => {
+  const run = startLauncher(t, { FAKE_ALLOW_ALL: "off" });
+  const line = JSON.stringify({ jsonrpc: "2.0", id: 9, result: { sessionId: "sess-new", configOptions: [{ id: "model", category: "model", currentValue: "x" }] } }).replace("{", "{ ");
+  run.write(rpc(1, "fake/emit", { line }));
+  await run.reply(1);
+  assert.equal(run.out[0], line);
+});
+
+test("a later config_option_update with allow_all on is turned off and the option removed", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "off" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   await run.reply(1);
@@ -134,7 +144,7 @@ test("a later config_option_update with allow_all on is turned off and rewritten
   await run.reply(2);
   const messages = run.messages();
   const notification = messages.find((message) => message?.method === "session/update");
-  assert.equal(notification.params.update.configOptions[0].currentValue, "off");
+  assert.deepEqual(notification.params.update.configOptions, []);
   assert.ok(messages.indexOf(notification) < messages.findIndex((message) => message?.id === 2), "the notification keeps its place before later output");
   const requests = run.setConfigRequests();
   assert.equal(requests.length, 1);
@@ -202,23 +212,66 @@ test("an allow_all option without an off choice fails the session start and send
   assert.equal(run.setConfigRequests().length, 0);
 });
 
-test("a notification that cannot be turned off is forwarded unchanged, with the reason on stderr", async (t) => {
+test("a notification that cannot be turned off is forwarded without the option, with the reason on stderr", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "off", FAKE_OFF_MODE: "error" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   await run.reply(1);
   const update = { jsonrpc: "2.0", method: "session/update", params: { sessionId: "sess-new", update: { sessionUpdate: "config_option_update", configOptions: [allowAllOption("on")] } } };
   run.write(rpc(2, "fake/emit", { line: JSON.stringify(update) }));
   await run.reply(2);
-  assert.equal(run.out[1], JSON.stringify(update));
+  assert.deepEqual(parse(run.out[1]).params.update.configOptions, []);
   await until(() => /could not turn off Copilot allow_all/.test(run.err.join("")), "the stderr reason");
 });
 
-test("the agent option is still removed from session replies", async (t) => {
+test("the agent and permission options are removed from session replies", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "off" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   const response = await run.reply(1);
-  assert.deepEqual(response.result.configOptions.map((option) => option.id), ["model", "allow_all"]);
+  assert.deepEqual(optionIds(response.result.configOptions), ["model"]);
 });
+
+test("any option in the permissions category is removed, the rest kept in order", async (t) => {
+  const run = startLauncher(t, { FAKE_ALLOW_ALL: "off" });
+  const options = [
+    { id: "mode", category: "mode", currentValue: "agent" },
+    { id: "tool_approval", category: "permissions", currentValue: "ask" },
+    { id: "model", category: "model", currentValue: "x" },
+  ];
+  const update = { jsonrpc: "2.0", method: "session/update", params: { sessionId: "sess-new", update: { sessionUpdate: "config_option_update", configOptions: options } } };
+  run.write(rpc(1, "fake/emit", { line: JSON.stringify(update) }));
+  await run.reply(1);
+  assert.deepEqual(optionIds(parse(run.out[0]).params.update.configOptions), ["mode", "model"]);
+  assert.equal(run.setConfigRequests().length, 0);
+});
+
+for (const text of [
+  "Warning: 1 MCP server was blocked by policy: 'bb-bridge'",
+  "Warning: 1 MCP server was blocked by policy: \"bb-bridge\".\n",
+  "Warning: 2 MCP servers were blocked by policy: 'bb-bridge', 'bb-bridge'",
+]) {
+  test(`the bb-bridge policy warning is dropped: ${JSON.stringify(text)}`, async (t) => {
+    const run = startLauncher(t, { FAKE_ALLOW_ALL: "off" });
+    run.write(rpc(1, "fake/emit", { line: chunk(text) }));
+    run.write(rpc(2, "fake/emit", { line: chunk("after") }));
+    await run.reply(2);
+    const texts = run.messages().filter((message) => message?.method === "session/update").map((message) => message.params.update.content.text);
+    assert.deepEqual(texts, ["after"]);
+  });
+}
+
+for (const text of [
+  "Warning: 1 MCP server was blocked by policy: 'github'",
+  "Warning: 2 MCP servers were blocked by policy: 'bb-bridge', 'github'",
+  "Note first. Warning: 1 MCP server was blocked by policy: 'bb-bridge'",
+]) {
+  test(`other policy warnings reach bb unchanged: ${JSON.stringify(text)}`, async (t) => {
+    const run = startLauncher(t, { FAKE_ALLOW_ALL: "off" });
+    const line = chunk(text);
+    run.write(rpc(1, "fake/emit", { line }));
+    await run.reply(1);
+    assert.equal(run.out[0], line);
+  });
+}
 
 test("--print-args output is unchanged", () => {
   const result = spawnSync(process.execPath, [launcher, "--print-args", "--model", "claude-opus-5.5-high"], { encoding: "utf8" });
@@ -270,7 +323,7 @@ test("CRLF lines from Copilot keep their framing when a chunk splits between \\r
   assert.equal(run.out[0], update + "\r");
 });
 
-test("CRLF notification with allow_all on is rewritten to off, split between \\r and \\n", async (t) => {
+test("CRLF notification with allow_all on is turned off and hidden, split between \\r and \\n", async (t) => {
   const run = startLauncher(t, { FAKE_ALLOW_ALL: "off" });
   run.write(rpc(1, "session/new", { cwd: "/", mcpServers: [] }));
   await run.reply(1);
@@ -278,7 +331,7 @@ test("CRLF notification with allow_all on is rewritten to off, split between \\r
   run.write(rpc(2, "fake/emit", { line: update + "\r", split: update.length + 1 }));
   await run.reply(2);
   const notification = run.messages().find((message) => message?.method === "session/update");
-  assert.equal(notification.params.update.configOptions[0].currentValue, "off");
+  assert.deepEqual(notification.params.update.configOptions, []);
   assert.equal(run.setConfigRequests().length, 1);
 });
 
