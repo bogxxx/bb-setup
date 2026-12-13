@@ -1,13 +1,13 @@
 # Custom bb server build on oracle
 
-The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.52.0-custom-546a02f8` (package version `0.52.0+546a02f8`) since 2026-12-13.
+The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.52.0-custom-c5e89c00` (package version `0.52.0+c5e89c00`) since 2026-12-13 20:04 UTC. It is `0.52.0-custom-546a02f8` with a new web app (`app/dist`): see "Model picker: instant provider and model switching" below.
 
 | | |
 |---|---|
-| Running | `app-versions/0.52.0-custom-546a02f8` (package version `0.52.0+546a02f8`). |
+| Running | `app-versions/0.52.0-custom-c5e89c00` (package version `0.52.0+c5e89c00`). |
 | Base | get-bb/bb tag `desktop-v0.52.0` (`d7a3c5d715`, package 0.52.0) |
-| Source | fork `bogxxx/bb`, branch `custom-0.52.0`, tip `546a02f840`. Build tree on oracle: `~/src/bb-fork`. |
-| Rollback targets | `0.52.0` (stock npm `bb-app` 0.52.0; same schema, plain switch). `0.51.0-custom-d410f427-picker-fix2` and every older 0.51/0.50 directory **only together with a bb.db restore**: 0.52 migrated bb.db, and 0.51 crash-loops on it with `no such column: plugins.enabled_follows_default`. Pre-switch backup (bb.db.zst, plugin DBs, unit file): `~/backups/bb-upgrade-0.52.0-20261213T022516Z/`. Restoring it loses everything written since 2026-12-13 02:25 UTC. |
+| Source | fork `bogxxx/bb`, branch `custom-0.52.0`, tip `c5e89c00e9`. Server, provider-acp and thread-list bundles are from `546a02f840`, built on oracle in `~/src/bb-fork` (that checkout is still at `546a02f840`; pull before the next build). The web app is from `c5e89c00e9`, built on the MacBook in `~/src/bb-custom-0.52.0` (branch `picker-instant-0.52`). |
+| Rollback targets | `0.52.0-custom-546a02f8` (previous running build: same server, same schema, plain switch; only the web app differs). `0.52.0` (stock npm `bb-app` 0.52.0; same schema, plain switch). `0.51.0-custom-d410f427-picker-fix2` and every older 0.51/0.50 directory **only together with a bb.db restore**: 0.52 migrated bb.db, and 0.51 crash-loops on it with `no such column: plugins.enabled_follows_default`. Pre-switch backup (bb.db.zst, plugin DBs, unit file): `~/backups/bb-upgrade-0.52.0-20261213T022516Z/`. Restoring it loses everything written since 2026-12-13 02:25 UTC. |
 | Unit | `~/.config/systemd/user/bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service`; its `ExecStart` names the app version. The unit's cgroup also holds every agent thread running on oracle (`KillMode=control-group`), so run the switch with `systemd-run --user --collect /bin/bash ~/src/bb-setup/scripts/switch-bb-app-version.sh <name>`, never from the agent shell directly. |
 
 ## 0.52.0 port (2026-12-13)
@@ -22,6 +22,7 @@ Commits on `desktop-v0.52.0`, all in `bogxxx/bb` `custom-0.52.0`:
 | `3cdb3468b5` | Grok receives the full `[context=]` model id. |
 | `c010b62d99` | Copilot Agent, Permissions and Allow All hidden (categories `_agent`, `permissions`, id `allow_all`, picker-fix2). `displayName` overlay in `appendCustomModels`, and a `[context=]` id placed after its bare id, inheriting reasoning, tiers and session options from it. |
 | `546a02f840` | Model picker: one row per model with a Context control, Copilot `-standard` ids share the control, held controls keyed on provider, preview and model (picker-fix1), mobile list floor `min-h-32` (picker-fix2). |
+| `bdf94c53a0`, `c5e89c00e9` | Model picker: instant provider and model switching (web app only; see the section below). |
 
 Changed or dropped while porting:
 
@@ -53,6 +54,54 @@ The switch to 0.52 succeeded at 02:28 UTC, but the switch script then rolled bac
 | Test threads | acp-grok (`grok-4.7[context=500k]`) and claude-code (`claude-haiku-5-5`) threads on oracle replied `SMOKE-OK`; both archived. |
 
 Browser checks ran in headless Chrome on the MacBook against oracle's Tailscale address. oracle's Playwright Chromium cannot start (missing `libatk`).
+
+## Model picker: instant provider and model switching (2026-12-13)
+
+Running build `app-versions/0.52.0-custom-c5e89c00` (package version `0.52.0+c5e89c00`). Rollback: `systemd-run --user --collect /bin/bash ~/src/bb-setup/scripts/switch-bb-app-version.sh 0.52.0-custom-546a02f8`. No database or server change is involved in either direction.
+
+Problem: changing the provider tab or the model dropped the picker to its loading state ("Loading models", four skeleton rows, Reasoning and Context gone, popover 432 → 160 → 501 px) for as long as the server took (0.1 to 8 s). Two causes:
+
+- A provider tab is a new query. Its placeholder came only from a per-route `localStorage` cache (`bb.model-catalog`, 8 entries), which was nearly always cold with seven providers, several machines and one environment per thread.
+- A model whose reasoning levels are unknown (`reasoningDiscovery: "unknown"`, for example the Gravity Claude and Carbon/Hydrogen models) triggers a per-model lookup of about 2 s, during which Reasoning became placeholders and the trigger a skeleton.
+
+What changed (frontend only: `apps/app`, commits `bdf94c53a0` and `c5e89c00e9`):
+
+- **Provider-wide catalog memory.** Each provider's last verified model list is also kept per provider (`bb.model-catalog-provider`, 16 entries) and replayed as the placeholder on any machine or environment until that route's own list lands. The route's own remembered list still wins. The latest provider list (`bb.provider-list-latest`) is replayed on a route that has none, when a provider is chosen.
+- **Warm-up on open.** Opening the picker loads only the provider tabs this browser has never loaded or remembered. Hovering or focusing a tab still loads nothing (kept from `546a02f840`).
+- **Reasoning stays in place.** While a newly selected model's levels are looked up, the levels that were showing stay (`aria-busy`, clickable) and the trigger keeps its level label. When the lookup ends, the model's own levels replace them, or the row goes away if it has none.
+- **Held controls give way when loading ends.** `reconcileHeldMenuControls` now has an `isLoading` field: Context and Reasoning are held only while the same provider, preview and model is loading.
+- **Menu height.** The menu keeps its height while a list loads.
+- **Previews.** A provider preview that knows the provider only by name shows loading rows, not "No models available".
+
+Not changed: the server, provider-acp, thread-list, the Context control, the Copilot Agent/Permissions filter, the mobile `min-h-32` floor.
+
+Limits: a browser must have loaded a provider once (the warm-up does this the first time the picker opens) before its tab is instant. A provider whose list has never loaded successfully, such as personal Copilot on oracle, still shows its loading state or error.
+
+Build and deploy:
+
+- Mac worktree `~/src/bb-custom-0.52.0` (pnpm 12 through `npx -y pnpm@12.26.0 install --frozen-lockfile`). In `apps/app`: `node scripts/generate-pwa-icons.mjs && node_modules/.bin/vite build --logLevel warn && node ../../scripts/precompress-app-dist.mjs dist`. The Mac build is reproducible against oracle's: 803 files, 601 byte-identical to `0.52.0-custom-546a02f8`, 201 JS chunks with new hashes, `index.html`.
+- On oracle: `cp -a` of `0.52.0-custom-546a02f8` to a temporary directory, the 202 changed files (with their `.br` and `.gz`) unpacked over `node_modules/bb-app/app/dist`, `package.json` version set to `0.52.0+c5e89c00`, then `mv` to `app-versions/0.52.0-custom-c5e89c00`. The old chunks stay in the directory for tabs still open on the old build. Outside `app/dist` only `package.json` differs.
+- Transfer: a connection from the Mac to another port on oracle was refused (the bb port works), so the Mac served the package (`python3 -I -m http.server --bind <Mac Tailscale IP>`) and oracle fetched it with `curl`, with a sha256 check. From oracle to the Mac, use an upload to a listener on the Mac.
+- Switch: `systemd-run --user --unit=bbfix-switch-<epoch> --collect /bin/bash ~/src/bb-setup/scripts/switch-bb-app-version.sh 0.52.0-custom-c5e89c00`, launched when no other thread was mid-turn. `bb terminal run` answers `502 Bad Gateway` because the restart cuts its reply; read `bb-app-switch.status` afterwards. Listening again after 8 s.
+
+Review: Gemini 4 Neon (`@thread:thr_6ctrgyatfb`), one round. Two defects found and fixed in `c5e89c00e9` (the preview loading state above, and held reasoning levels that could reappear after a model with none reloaded), then CLEAN.
+
+Verification:
+
+| Check | Result |
+|---|---|
+| Typecheck, oxlint, oxfmt | Clean (`tsrs --noEmit`, both configs). |
+| Tests | `src/components/pickers src/hooks src/components/plugin src/components/promptbox src/views/thread-detail src/lib`: 354 files, 3621 tests pass. The three regression tests for the review findings fail on `bdf94c53a0`. |
+| Server after the switch | `currentVersion` `0.52.0+c5e89c00`, `bb-app-switch.status` "listening on 0.52.0-custom-c5e89c00", providers listed, all machines connected except IAV-P-STD02-1, served bundle `index-BhvWsU4_.js`. |
+| New thread composer, cold browser (1440 px) | Every provider tab shows its full list, Reasoning and (Grok) Context in 32 to 99 ms. No skeleton row, no "Loading models". Personal Copilot on oracle shows its known error at once. |
+| Model with unknown levels (Gravity, Claude Sonnet 5.5) | Reasoning stays with `aria-busy`, trigger keeps "Medium", then settles to Low/Medium/High. |
+| Grok Context 256K / 500K | Toggles in 23 ms, one `Grok 4.7` row. |
+| SopraSteria Copilot | No Agent, Permissions or Allow All. |
+| Existing thread composer (MacBook environment) | Handoff tabs paint in 20 to 68 ms while the requests finish in the background. |
+| Phone width | List has `min-h-32` (236 px), Grok tab in 52 ms, Context and Reasoning shown. |
+| Page errors | None. |
+
+Browser checks ran in headless Chrome on the MacBook against oracle's Tailscale address, in an isolated profile. Selections made there were put back.
 
 ## Previous build: 0.51.0 custom
 
