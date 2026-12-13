@@ -241,7 +241,7 @@ function Facts() {
   return (
     <ul className="space-y-1.5 text-sm text-muted-foreground">
       <li>· ai-usage, an open-source command, goes into ~/.local/bin, and the system scheduler runs it every 15 minutes, with BB open or not. It updates itself from GitHub Releases.</li>
-      <li>· It reads the logs Claude Code, Codex, Grok and Hermes keep, and asks those tools what is left of each limit. It spends none of your quota.</li>
+      <li>· It reads the logs Claude Code, Codex and Grok keep, and asks those tools what is left of each limit. It spends none of your quota.</li>
       <li>· The team's machines meet on a relay, which sees tools, plans and numbers. Names, emails and project paths are encrypted with the team key.</li>
     </ul>
   );

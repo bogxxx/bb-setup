@@ -296,14 +296,6 @@ function fileLogin(provider: string, file: string): MeasuredProvider | null {
   return { provider, name: findEmail(parsed) ?? provider, plan: null, windows: [] };
 }
 
-function textHasSecret(file: string): boolean {
-  try {
-    return /^(api_key|apikey|token|access_token|refresh_token|openai_api_key)\s*[:=]\s*\S+/im.test(readFileSync(file, "utf8"));
-  } catch {
-    return false;
-  }
-}
-
 function opencodeLogin(): MeasuredProvider | null {
   const auth = firstFile([
     dataHome("opencode", "auth.json"),
@@ -362,6 +354,7 @@ function addOpenClaw(parsed: unknown, gravity: string | undefined, add: (item: M
 }
 
 /** Auth files for providers ai-usage does not measure. A Copilot token stored by another app is not a second subscription. */
+// Hermes is an agent harness, not a subscription: its keys belong to providers already counted, so it gets no card.
 // Gemini is not a subscription of its own here: its sign-in is Antigravity's, and Antigravity's card carries the Gemini limits.
 export function otherLogins(have: MeasuredProvider[]): MeasuredProvider[] {
   const names = new Map(have.map((item) => [item.provider, item.name]));
@@ -373,7 +366,6 @@ export function otherLogins(have: MeasuredProvider[]): MeasuredProvider[] {
   };
   const specs: { provider: string; paths: string[] }[] = [
     { provider: "grok", paths: [home(".grok", "auth.json"), home(".config", "grok", "auth.json"), home(".grok", "credentials.json"), home(".xai", "auth.json"), home(".config", "xai", "auth.json")] },
-    { provider: "hermes", paths: [home(".hermes", "auth.json"), home(".config", "hermes", "auth.json"), home(".hermes-agent", "auth.json")] },
     { provider: "pi", paths: [home(".pi", "agent", "auth.json"), home(".pi", "auth.json"), home(".config", "pi", "auth.json")] },
     { provider: "omp", paths: [home(".omp", "auth.json"), home(".config", "omp", "auth.json")] },
     { provider: "openai", paths: [home(".openai", "auth.json"), home(".config", "openai", "auth.json")] },
@@ -385,12 +377,6 @@ export function otherLogins(have: MeasuredProvider[]): MeasuredProvider[] {
     if (item === null) continue;
     if (spec.provider === "openai" && names.has("codex") && (item.name === "openai" || item.name === names.get("codex"))) continue;
     add(item);
-  }
-  for (const file of [home(".hermes", "config.yaml"), home(".hermes", "config.yml"), home(".hermes", ".env")]) {
-    if (textHasSecret(file)) {
-      add({ provider: "hermes", name: "Hermes", plan: null, windows: [] });
-      break;
-    }
   }
   add(opencodeLogin());
   const claw = firstFile([home(".openclaw", "agents", "main", "agent", "auth-profiles.json"), home(".openclaw", "openclaw.json")]);
