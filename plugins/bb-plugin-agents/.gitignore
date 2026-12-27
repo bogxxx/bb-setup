@@ -1,0 +1,19 @@
+dist/
+node_modules
+.DS_Store
+.claude/
+*.local.json
+.env*
+.private-denylist
+# Reviews, audits, ensemble reports, session logs and plans live in .dev/ (local,
+# never in git): they name the owner's agents, threads and machines.
+docs/internal/
+docs/*review-20*.md
+docs/*audit*.md
+docs/*ensemble*.md
+docs/*report*.md
+docs/*-plan.md
+docs/*session*.md
+docs/*transcript*.md
+# Local project notes (backlog, decisions, reviews): never in git.
+.dev/

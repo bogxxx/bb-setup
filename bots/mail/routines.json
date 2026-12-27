@@ -1,0 +1,16 @@
+[
+  {
+    "title": "Утренняя сводка почты",
+    "label": "каждый день в 8:00",
+    "when": { "type": "cron", "cron": "0 8 * * *", "timezone": "Europe/Oslo" },
+    "report": "always",
+    "brief": "Use the mail-read skill. Read-only: never send, draft, label, archive or mark mail. For every connected account, look at inbox mail of the last 24 hours. Report in Russian, short: 1) Нужен ответ или действие: sender, what is needed, deadline, link. 2) Важно знать: one line each. 3) Остальное: only counts by kind (newsletters, receipts, notifications). Leave out empty sections. If nothing needs attention, say so in one line. Name any account that could not be read."
+  },
+  {
+    "title": "Проверка важных писем",
+    "label": "каждые 2 часа с 10 до 20",
+    "when": { "type": "cron", "cron": "0 10-20/2 * * *", "timezone": "Europe/Oslo" },
+    "report": "when-something",
+    "brief": "Use the mail-read skill. Read-only: never send, draft, label, archive or mark mail. For every connected account, look at inbox mail that arrived in the last 2 hours. Report only mail from a real person or organisation that needs the user's reply, action or decision soon, or a security, payment, travel or deadline problem. Newsletters, promotions, receipts and routine notifications are not worth reporting. For each: sender, what is needed, deadline, link; in Russian, one or two lines. If there is nothing like that, report nothing. An account that could not be read is worth reporting."
+  }
+]

@@ -1,0 +1,2 @@
+# bun audit waivers (AGT-458, D-084): the gate fails on any high or critical
+# advisory not listed here. One per line: <advisory id> <card> <reason>.

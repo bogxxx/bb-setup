@@ -1,0 +1,121 @@
+{
+  "name": "bb-plugin-agents",
+  "version": "0.11.4",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "description": "Agents for everything you do, not only code: one chat per agent, an ensemble of BB threads on different models, memory, routines and teamwork.",
+  "keywords": [
+    "bb-plugin",
+    "agents",
+    "multi-agent",
+    "agent-team",
+    "personal-assistant",
+    "background-agents",
+    "orchestration",
+    "routines",
+    "delegation",
+    "front-desk",
+    "chief-of-staff"
+  ],
+  "engines": {
+    "bb": ">=0.50.1",
+    "bbPluginSdk": ">=0.6.157"
+  },
+  "bb": {
+    "name": "Agents",
+    "description": "Agents for everything you do, not only code: write in one chat, and an ensemble of BB threads on different models does the work. Unlike Bots or Bots Sidebar, the agent itself starts, runs and hides those threads: each result comes back to the same chat as a card. Each agent has its own identity, memory and skills, runs routines on a schedule, and settles questions with your other agents instead of asking you. A multi-agent team of personal assistants and background agents, like a front desk or a chief of staff: it delegates each task to Claude Code, Codex or any other provider in BB. Inspired by an earlier assistant setup. Workers use your provider's quota; shared memory is off unless you turn it on.",
+    "branding": {
+      "icon": "Bot"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx",
+    "skills": [
+      "skills"
+    ]
+  },
+  "bbMarketplace": {
+    "category": "agents-and-providers",
+    "secondaryCategories": [
+      "tasks-and-workflows"
+    ],
+    "screenshots": [
+      "./docs/screenshots/hero.png",
+      "./docs/screenshots/team.png",
+      "./docs/screenshots/routines.png",
+      "./docs/screenshots/models.png",
+      "./docs/screenshots/starred.png",
+      "./docs/screenshots/phone.png"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test": "bun scripts/test-budget.ts",
+    "check": "bun run lint && bun run typecheck && bun run guard && bun run test",
+    "build": "bun scripts/clean-tree.ts && bb plugin build",
+    "build:dev": "bb plugin build",
+    "hooks": "git config core.hooksPath .githooks",
+    "guard": "bun scripts/privacy-guard.ts && bun scripts/domain-guard.ts",
+    "prepare": "git config core.hooksPath .githooks || true",
+    "ci": "scripts/ci-local.sh",
+    "test:repeat": "bun test lib --parallel --rerun-each 3",
+    "test:changed": "bun test lib --parallel --changed",
+    "test:area": "bun scripts/test-area.ts",
+    "test:routines": "bun scripts/test-area.ts routines",
+    "test:probes": "bun scripts/test-area.ts probes",
+    "test:desk": "bun scripts/test-area.ts desk",
+    "test:workers": "bun scripts/test-area.ts workers",
+    "test:access": "bun scripts/test-area.ts access",
+    "test:routing": "bun scripts/test-area.ts routing",
+    "test:memory": "bun scripts/test-area.ts memory",
+    "test:ui": "bun scripts/test-area.ts ui",
+    "test:cli": "bun scripts/test-area.ts cli",
+    "test:release": "bun scripts/test-area.ts release",
+    "test:e2e": "bun scripts/test-area.ts e2e",
+    "test:voice-host": "bun test ./scripts/test-voice-host.test.ts"
+  },
+  "dependencies": {
+    "@get-bb/plugin-sdk": "0.6.157",
+    "@radix-ui/react-slot": "^1.5.0",
+    "@tanstack/react-virtual": "3.14.32",
+    "cron-parser": "^5.5.0",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.3.0",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/bun": "^1.2.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "hono": "^4.11.9",
+    "typescript": "^5.7.0",
+    "@pierre/diffs": "~1.2.12",
+    "@radix-ui/react-alert-dialog": "^1.2.1",
+    "@radix-ui/react-context-menu": "^2.4.1",
+    "@radix-ui/react-dialog": "^1.3.1",
+    "@radix-ui/react-dropdown-menu": "^2.2.1",
+    "@radix-ui/react-hover-card": "^1.2.1",
+    "@radix-ui/react-menubar": "^1.2.1",
+    "@radix-ui/react-navigation-menu": "^1.4.1",
+    "@radix-ui/react-popover": "^1.3.1",
+    "@radix-ui/react-select": "^2.4.1",
+    "@radix-ui/react-tooltip": "^1.4.1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "sonner": "^1.7.4",
+    "tailwind-merge": "^3.7.0",
+    "vaul": "^1.1.2"
+  },
+  "author": "Denis Moskalets",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/denya/bb-plugin-agents.git"
+  },
+  "homepage": "https://bb-agents.denyamsk.com/",
+  "overrides": {
+    "cross-spawn": "7.1.2"
+  }
+}

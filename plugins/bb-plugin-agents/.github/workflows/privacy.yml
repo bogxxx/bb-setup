@@ -1,0 +1,65 @@
+# Privacy guard on every push and pull request. The owner's exact private values
+# come from the repository secret PRIVATE_DENYLIST (never stored in the repo);
+# where the secret is not available (a fork's pull request) only the generic
+# patterns run. Tree, every commit (messages, identities, added lines, file
+# names) and every tag.
+name: privacy
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  # macOS, as the pre-push gate (owner 03.12): the plugin runs only on macOS, and CI
+  # runs exactly what the gate runs there.
+  guard:
+    runs-on: macos-latest
+    steps:
+      # External Actions pinned to full commit SHAs (AGT-461); the tag is in the comment.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      # AGT-461: the private values exist only in this step, before any package is
+      # installed: the secret is step-local, never in the job's environment, and its file is
+      # removed when the step ends, pass or fail. The guard needs no packages.
+      - name: Privacy (private values)
+        env:
+          PRIVATE_DENYLIST: ${{ secrets.PRIVATE_DENYLIST }}
+        run: |
+          umask 077
+          list="$(mktemp "$RUNNER_TEMP/denylist.XXXXXX")"
+          trap 'rm -f "$list"' EXIT
+          printf '%s\n' "$PRIVATE_DENYLIST" > "$list"
+          unset PRIVATE_DENYLIST
+          export BB_AGENTS_PRIVATE_DENYLIST="$list"
+          bun scripts/privacy-guard.ts
+          # shellcheck disable=SC2046
+          bun scripts/privacy-guard.ts --history HEAD $(git tag --list | sed 's#^#refs/tags/#')
+      # The gate's secret scan (scripts/security-scan.sh): the pinned gitleaks of
+      # .gitleaks-version, checked against the release's published checksum.
+      - name: gitleaks
+        run: |
+          v="$(tr -d ' \n' < .gitleaks-version)"
+          f="gitleaks_${v}_darwin_arm64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$f" "https://github.com/gitleaks/gitleaks/releases/download/v$v/$f"
+          echo "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5  $RUNNER_TEMP/$f" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          npm install --global bb-app@0.50.1
+          bun install --frozen-lockfile
+      # The same script the pre-push hook runs in a clean checkout of the pushed commit
+      # (privacy, lint, typecheck, tests, build). The private values were checked above;
+      # here the guard runs its generic patterns (an empty denylist means none).
+      - name: Gate
+        run: |
+          : > "$RUNNER_TEMP/no-private-values"
+          BB_AGENTS_PRIVATE_DENYLIST="$RUNNER_TEMP/no-private-values" scripts/ci-local.sh

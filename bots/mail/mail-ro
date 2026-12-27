@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Read-only Gmail for bots: gog limited to reading commands, sending blocked.
+#   mail-ro accounts
+#   mail-ro <account> search '<gmail query>' [--max N]
+#   mail-ro <account> get <messageId> [--format metadata]
+#   mail-ro <account> thread <threadId>
+#   mail-ro <account> url <threadId>
+set -euo pipefail
+GOG="${GOG_BIN:-$HOME/.local/bin/gog}"
+if [ "${1:-}" = accounts ]; then "$GOG" auth list --plain | awk -F'\t' '$3 ~ /gmail/ || $4 ~ /gmail/ {print $1}'; exit; fi
+[ $# -ge 2 ] || { sed -n '2,8p' "$0"; exit 2; }
+acct="$1"; cmd="$2"; shift 2
+case "$cmd" in
+  search|get|url) sub=("$cmd") ;;
+  thread) sub=(thread get) ;;
+  *) echo "mail-ro: '$cmd' is not a reading command" >&2; exit 2 ;;
+esac
+for a in "$@"; do case "$a" in --enable-commands*|--disable-commands*|--access-token*|-a|--account*|--client*|--download*|--out*) echo "mail-ro: $a is not allowed" >&2; exit 2 ;; esac; done
+exec "$GOG" gmail "${sub[@]}" --account "$acct" --gmail-no-send \
+  --enable-commands gmail.search,gmail.get,gmail.url,gmail.thread.get --no-input --json "$@"
