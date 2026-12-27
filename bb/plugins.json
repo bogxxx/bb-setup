@@ -68,6 +68,11 @@
       "subdirectory": "plugins/bb-plugin-google-workspace"
     },
     {
+      "id": "grok-bot-panel",
+      "source": "git:https://github.com/GantisStorm/bb-plugin-grok-bot-panel.git@v0.7.50",
+      "enabled": true
+    },
+    {
       "id": "md-editor",
       "source": "git:https://github.com/VKirill/bb-plugin-md-editor.git@semver:0.1.12",
       "enabled": true
