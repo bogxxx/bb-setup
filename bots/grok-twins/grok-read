@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Prints the last messages of one of Bohdan's Grok Bots. Read only: grok-read "<Bot name>" [count]"""
+import json, os, subprocess, sys, tempfile
+if len(sys.argv) < 2: sys.exit(__doc__)
+name, n = sys.argv[1].lower(), min(int(sys.argv[2]) if len(sys.argv) > 2 else 10, 100)
+thread = os.environ.get("BB_THREAD_ID") or sys.exit("Run this from a bb thread.")
+def call(method, body):
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+        json.dump(body, f); f.flush()
+        r = subprocess.run(["bb","plugin","rpc","call","grok-bot-panel",method,"--input-file",f.name,"--json"], capture_output=True, text=True)
+    if r.returncode: sys.exit(f"Cannot reach Grok Bot (is the MacBook on, with Grok Bot open?): {(r.stdout or r.stderr)[-300:]}")
+    d = json.loads(r.stdout); return d.get("result", d) if isinstance(d, dict) else d
+bots = call("roster", {"threadId": thread})
+hit = [b for b in bots if b["name"].lower() == name] or [b for b in bots if name in b["name"].lower()]
+if len(hit) != 1: sys.exit("Bots: " + ", ".join(b["name"] for b in bots))
+call("attach", {"threadId": thread, "botId": hit[0]["id"]})
+for m in call("transcript", {"threadId": thread, "botId": hit[0]["id"], "limit": n})["rows"]:
+    print(f"[{m['role']} {m.get('author') or ''}] {m.get('text') or '(no text)'}\n")
