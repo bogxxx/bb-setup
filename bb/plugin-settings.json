@@ -1,4 +1,14 @@
 {
+  "agents": {
+    "frontDeskProvider": "claude-code",
+    "frontDeskModel": "claude-sonnet-5-5",
+    "frontDeskReasoning": "medium",
+    "defaultWorkerProvider": "claude-code",
+    "defaultWorkerModel": "claude-sonnet-5-5",
+    "defaultWorkerReasoning": "medium",
+    "maxWorkers": 2,
+    "routineTimezone": "Europe/Oslo"
+  },
   "provider-acp": {
     "customAgents": "[{\"id\":\"github-copilot-cli\",\"displayName\":\"GitHub Copilot\",\"command\":\"copilot-acp\",\"args\":[\"--excluded-tools\",\"task\"],\"env\":{},\"modelCli\":{\"listArgs\":[\"--list-models\"],\"selectFlag\":\"--model\",\"primaryModels\":[]}},{\"id\":\"github-copilot-sopra\",\"displayName\":\"GitHub Copilot (SopraSteria)\",\"command\":\"copilot-acp-sopra\",\"args\":[\"--excluded-tools\",\"task\"],\"env\":{},\"modelCli\":{\"listArgs\":[\"--list-models\"],\"selectFlag\":\"--model\",\"primaryModels\":[]}},{\"id\":\"antigravity\",\"displayName\":\"Gravity\",\"command\":\"agy-acp\",\"args\":[\"acp\"],\"env\":{}}]"
   },

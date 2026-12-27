@@ -12,6 +12,11 @@
       "subdirectory": "plugins/agent-traces"
     },
     {
+      "id": "agents",
+      "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-agents",
+      "enabled": true
+    },
+    {
       "id": "ai-usage",
       "source": "path:/home/opc/src/bb-setup/plugins/bb-plugin-ai-usage",
       "enabled": true
@@ -55,6 +60,12 @@
       "source": "https://github.com/bogxxx/bb-setup.git",
       "enabled": true,
       "subdirectory": "plugins/bb-plugin-claude-subagents"
+    },
+    {
+      "id": "google-workspace",
+      "source": "https://github.com/bogxxx/bb-setup.git",
+      "enabled": true,
+      "subdirectory": "plugins/bb-plugin-google-workspace"
     },
     {
       "id": "md-editor",
