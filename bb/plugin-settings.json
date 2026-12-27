@@ -1,10 +1,10 @@
 {
   "agents": {
     "frontDeskProvider": "claude-code",
-    "frontDeskModel": "claude-sonnet-5-5",
+    "frontDeskModel": "claude-sonnet-5-6",
     "frontDeskReasoning": "medium",
     "defaultWorkerProvider": "claude-code",
-    "defaultWorkerModel": "claude-sonnet-5-5",
+    "defaultWorkerModel": "claude-sonnet-5-6",
     "defaultWorkerReasoning": "medium",
     "maxWorkers": 2,
     "routineTimezone": "Europe/Oslo"
