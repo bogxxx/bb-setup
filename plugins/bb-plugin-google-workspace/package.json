@@ -1,0 +1,26 @@
+{
+  "name": "bb-plugin-google-workspace",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "bb": ">=0.51",
+    "bbPluginSdk": ">=0.6.216"
+  },
+  "bb": {
+    "name": "Google Workspace",
+    "description": "Server-side Google Workspace (Gmail, Calendar, Drive, Docs, Sheets) OAuth on the bb server, offered to every thread and provider as bb-bridge tools and `bb google`.",
+    "branding": {
+      "icon": "Mail"
+    },
+    "server": "./server.ts"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.216",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
