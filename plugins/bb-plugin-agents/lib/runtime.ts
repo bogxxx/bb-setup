@@ -6987,6 +6987,10 @@ export class Runtime {
     if (!host || !this.sdk.plugins?.experimental_discoverRpc) return booked ? "limit" : "unmetered";
     const res = await timed(lookupResource(this, host, provider)).catch(() => null);
     if (!res) return booked ? "limit" : primary?.configured === false ? "unmetered" : "unknown";
+    // Local (bb-setup): with Account Pooler the machine has no login of its own, so its usage reads
+    // "unauthenticated" while Claude works. Start the work; a real sign-in problem fails the turn.
+    if (res.anonymous && res.anonymous.usage.status === "unauthenticated")
+      return booked ? "limit" : "unmetered";
     if (res.anonymous) {
       if (
         !primary?.allowAnonymous &&
