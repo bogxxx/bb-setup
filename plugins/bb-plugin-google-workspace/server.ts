@@ -389,6 +389,16 @@ const TOOLS: ToolDef[] = [
   },
 ];
 
+/** Tools that change mail or calendar. Bots of the Agents plugin may only read (setting `botsReadOnly`). */
+const WRITE_TOOLS = new Set([
+  "google_gmail_create_draft",
+  "google_gmail_send",
+  "google_gmail_modify_labels",
+  "google_calendar_create_event",
+  "google_calendar_update_event",
+  "google_calendar_delete_event",
+]);
+
 export default async function plugin(bb: BbPluginApi) {
   const settings = bb.settings.define({
     useWebCallback: {
@@ -404,7 +414,29 @@ export default async function plugin(bb: BbPluginApi) {
       description: "Optional base URL of this bb server when useWebCallback is enabled. Empty uses BB_APP_URL.",
       default: "",
     },
+    botsReadOnly: {
+      type: "boolean",
+      label: "Bots only read",
+      description:
+        "Refuse sending, drafts, label changes and calendar edits when a bot of the Agents plugin, or a thread it started, calls them. Your own threads keep every tool.",
+      default: true,
+    },
   });
+
+  /** Throws when a bot's thread (or a child of one) calls a tool that writes. Fails closed. */
+  const assertMayWrite = async (name: string, threadId: string | null | undefined): Promise<void> => {
+    if (!WRITE_TOOLS.has(name) || !threadId || !(await settings.get()).botsReadOnly) return;
+    let id: string | null = threadId;
+    for (let depth = 0; id && depth < 10; depth++) {
+      const thread = (await bb.sdk.threads.get({ threadId: id })) as {
+        originPluginId?: string | null;
+        parentThreadId?: string | null;
+      };
+      if (thread.originPluginId === "agents")
+        throw new Error(`${name} is off for bots: they only read mail and calendar. Report the exact action you would have taken instead.`);
+      id = thread.parentThreadId ?? null;
+    }
+  };
 
   const store = new Store(bb.storage.experimental_directory());
   const client = new GoogleClient(store);
@@ -416,8 +448,9 @@ export default async function plugin(bb: BbPluginApi) {
     return base ? `${base}/api/v1/plugins/${bb.pluginId}/http${CALLBACK_PATH}` : DESKTOP_REDIRECT;
   };
 
-  const executeTool = async (name: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<string> => {
+  const executeTool = async (name: string, params: Record<string, unknown>, signal?: AbortSignal, threadId?: string | null): Promise<string> => {
     const normalized = name.startsWith("google_") ? name : `google_${name}`;
+    await assertMayWrite(normalized, threadId);
     if (normalized === "google_accounts") {
       const a = store.auth();
       return JSON.stringify(
@@ -449,7 +482,7 @@ export default async function plugin(bb: BbPluginApi) {
       presentation: { label: { pending: tool.label, completed: tool.label } },
       async execute(params, ctx) {
         try {
-          const text = await executeTool(tool.name, (params ?? {}) as Record<string, unknown>, ctx.signal);
+          const text = await executeTool(tool.name, (params ?? {}) as Record<string, unknown>, ctx.signal, ctx.threadId);
           return { content: [{ type: "text" as const, text }] };
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error);
@@ -645,7 +678,7 @@ export default async function plugin(bb: BbPluginApi) {
               }
             }
             try {
-              const out = await executeTool(String(input.positionals.tool), args, ctx.signal);
+              const out = await executeTool(String(input.positionals.tool), args, ctx.signal, ctx.threadId);
               return { exitCode: 0, stdout: out };
             } catch (error) {
               if (error instanceof NeedsLoginError) {
