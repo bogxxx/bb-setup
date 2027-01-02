@@ -1,14 +1,38 @@
 # Custom bb server build on oracle
 
-The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.52.0-custom-c5e89c00` (package version `0.52.0+c5e89c00`) since 2026-12-13 20:04 UTC. It is `0.52.0-custom-546a02f8` with a new web app (`app/dist`): see "Model picker: instant provider and model switching" below.
+The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.52.0-custom-228bd80f` (package version `0.52.0+228bd80f`), switched on 2027-01-02. It is `0.52.0-custom-c5e89c00` with a new web app (`app/dist`) and thread-list bundle: see "Archived view: every thread, newest first" below. If the switch has rolled back, `bb-app-switch.status` in the data dir says so.
 
 | | |
 |---|---|
-| Running | `app-versions/0.52.0-custom-c5e89c00` (package version `0.52.0+c5e89c00`). |
+| Running | `app-versions/0.52.0-custom-228bd80f` (package version `0.52.0+228bd80f`). |
 | Base | get-bb/bb tag `desktop-v0.52.0` (`d7a3c5d715`, package 0.52.0) |
-| Source | fork `bogxxx/bb`, branch `custom-0.52.0`, tip `c5e89c00e9`. Server, provider-acp and thread-list bundles are from `546a02f840`, built on oracle in `~/src/bb-fork` (that checkout is still at `546a02f840`; pull before the next build). The web app is from `c5e89c00e9`, built on the MacBook in `~/src/bb-custom-0.52.0` (branch `picker-instant-0.52`). |
-| Rollback targets | `0.52.0-custom-546a02f8` (previous running build: same server, same schema, plain switch; only the web app differs). `0.52.0` (stock npm `bb-app` 0.52.0; same schema, plain switch). `0.51.0-custom-d410f427-picker-fix2` and every older 0.51/0.50 directory **only together with a bb.db restore**: 0.52 migrated bb.db, and 0.51 crash-loops on it with `no such column: plugins.enabled_follows_default`. Pre-switch backup (bb.db.zst, plugin DBs, unit file): `~/backups/bb-upgrade-0.52.0-20261213T022516Z/`. Restoring it loses everything written since 2026-12-13 02:25 UTC. |
+| Source | fork `bogxxx/bb`, branch `custom-0.52.0`, tip `228bd80f8a`, built on oracle in `~/src/bb-fork`. Server and provider-acp bundles are from `546a02f840`; the web app and thread-list `app.*` are from `228bd80f8a`. |
+| Rollback targets | `0.52.0-custom-c5e89c00` (previous running build: same server, same schema, plain switch). `0.52.0-custom-546a02f8` (older web app, same server and schema, plain switch). `0.52.0` (stock npm `bb-app` 0.52.0; same schema, plain switch). `0.51.0-custom-d410f427-picker-fix2` and every older 0.51/0.50 directory **only together with a bb.db restore**: 0.52 migrated bb.db, and 0.51 crash-loops on it with `no such column: plugins.enabled_follows_default`. Pre-switch backup (bb.db.zst, plugin DBs, unit file): `~/backups/bb-upgrade-0.52.0-20261213T022516Z/`. Restoring it loses everything written since 2026-12-13 02:25 UTC. |
 | Unit | `~/.config/systemd/user/bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service`; its `ExecStart` names the app version. The unit's cgroup also holds every agent thread running on oracle (`KillMode=control-group`), so run the switch with `systemd-run --user --collect /bin/bash ~/src/bb-setup/scripts/switch-bb-app-version.sh <name>`, never from the agent shell directly. |
+
+## Archived view: every thread, newest first (2027-01-02)
+
+Problem: with Archived on, many projects were empty and the order looked random. "Snooze Old Threads" hides old threads (`visibility = hidden`) without archiving them: 1846 hidden live threads against 233 archived. The view loaded a hidden thread only when it was connected to an archived or visible one. Archived rows sorted by `archivedAt`, live ones by `latestAttentionAt`, and unread rows were hoisted.
+
+Commits `86038569c9` and `228bd80f8a` (web app and thread-list only, no server or database change). With Archived on:
+
+- Every thread is listed: visible, archived, and all hidden live ones. Left out: hidden live threads from the `agents` and `side-chat` plugins, and hidden threads under them.
+- Order is `latestAttentionAt`, newest first, for all rows. Unread rows are not hoisted; running threads stay first.
+- Projects with no threads are not shown unless `showEmptyProjects` is on.
+- Hidden rows are in the sidebar entry store, so opening them works.
+- The hidden list is one query paged at 500. Only thread created, deleted and archived-changed events refetch it, at most every 10 s, so a change made elsewhere can take up to 10 s to show.
+
+With Archived off nothing changes. This replaces the snoozed-subtree loading (#3) and the `archivedAt` sort (#2) described further down.
+
+Checked before the switch in a headless browser on oracle, with the new bundles over the live API and preferences overridden in the page only:
+
+| Check | Old build | New build |
+|---|---|---|
+| Top-level threads shown, of 415 expected | 73 | 415 |
+| Order violations | 5 | 0 |
+| Archived off: top-level rows | 13 | 13, same order |
+
+Review: Gemini 4 Neon (`@thread:thr_nsed4be2sy`), one round of fixes, then CLEAN.
 
 ## 0.52.0 port (2026-12-13)
 
