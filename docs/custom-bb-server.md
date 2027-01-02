@@ -1,14 +1,33 @@
 # Custom bb server build on oracle
 
-The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.52.0-custom-228bd80f` (package version `0.52.0+228bd80f`), switched on 2027-01-02. It is `0.52.0-custom-c5e89c00` with a new web app (`app/dist`) and thread-list bundle: see "Archived view: every thread, newest first" below. If the switch has rolled back, `bb-app-switch.status` in the data dir says so.
+The bb server on `oracle` (bogxxx.getbb.app) runs `app-versions/0.52.1-custom-d20b421a` (package version `0.52.1+d20b421a`) since 2027-01-02 16:15 UTC: bb 0.52.1 with the custom changes merged in. See "0.52.1 merge" below.
 
 | | |
 |---|---|
-| Running | `app-versions/0.52.0-custom-228bd80f` (package version `0.52.0+228bd80f`). |
-| Base | get-bb/bb tag `desktop-v0.52.0` (`d7a3c5d715`, package 0.52.0) |
-| Source | fork `bogxxx/bb`, branch `custom-0.52.0`, tip `228bd80f8a`, built on oracle in `~/src/bb-fork`. Server and provider-acp bundles are from `546a02f840`; the web app and thread-list `app.*` are from `228bd80f8a`. |
-| Rollback targets | `0.52.0-custom-c5e89c00` (previous running build: same server, same schema, plain switch). `0.52.0-custom-546a02f8` (older web app, same server and schema, plain switch). `0.52.0` (stock npm `bb-app` 0.52.0; same schema, plain switch). `0.51.0-custom-d410f427-picker-fix2` and every older 0.51/0.50 directory **only together with a bb.db restore**: 0.52 migrated bb.db, and 0.51 crash-loops on it with `no such column: plugins.enabled_follows_default`. Pre-switch backup (bb.db.zst, plugin DBs, unit file): `~/backups/bb-upgrade-0.52.0-20261213T022516Z/`. Restoring it loses everything written since 2026-12-13 02:25 UTC. |
+| Running | `app-versions/0.52.1-custom-d20b421a` (package version `0.52.1+d20b421a`). |
+| Base | get-bb/bb tag `desktop-v0.52.1` (`8b6398322a`, package 0.52.1) |
+| Source | `~/src/bb-fork` on oracle, branch `custom-0.52.1`, tip `f5a3e1a031` (test recordings only after the built commit `d20b421a76`). **Not on GitHub yet**: the push needs the `workflow` scope (`gh auth refresh -h github.com -s workflow` as `bogxxx`), because upstream changed CI files. `custom-0.52.0` on GitHub holds the previous source. |
+| Rollback targets | `0.52.0-custom-228bd80f` (previous running build, 0.52.0; 0.52.1 only adds two tables to bb.db, so a plain switch should work; not tried). `0.52.1` (stock npm). Backup from just before the switch: `~/backups/bb-upgrade-0.52.1-20270102T161432Z/`. `0.52.0-custom-c5e89c00` (older 0.52.0 web app, plain switch). `0.52.0-custom-546a02f8` (older web app, same server and schema, plain switch). `0.52.0` (stock npm `bb-app` 0.52.0; same schema, plain switch). `0.51.0-custom-d410f427-picker-fix2` and every older 0.51/0.50 directory **only together with a bb.db restore**: 0.52 migrated bb.db, and 0.51 crash-loops on it with `no such column: plugins.enabled_follows_default`. Pre-switch backup (bb.db.zst, plugin DBs, unit file): `~/backups/bb-upgrade-0.52.0-20261213T022516Z/`. Restoring it loses everything written since 2026-12-13 02:25 UTC. |
 | Unit | `~/.config/systemd/user/bb-host-daemon-bogxxx-getbb-app-host_gr66cmhrbd.service`; its `ExecStart` names the app version. The unit's cgroup also holds every agent thread running on oracle (`KillMode=control-group`), so run the switch with `systemd-run --user --collect /bin/bash ~/src/bb-setup/scripts/switch-bb-app-version.sh <name>`, never from the agent shell directly. |
+
+## 0.52.1 merge (2027-01-02)
+
+`desktop-v0.52.1` (433 commits) merged into `custom-0.52.0` as `custom-0.52.1`. Same host-daemon protocol (297). One migration, `0181_thread_timelines`, which only adds tables (25 ms on a copy of bb.db).
+
+Conflicts and how they were resolved:
+
+- **Model picker.** Upstream replaced the Reasoning buttons with a slider and a list page. Both are kept as upstream made them; our Context control sits above the slider. Levels still stay in place while a new model loads (`aria-busy`), and the mobile `min-h-32` floor stays.
+- **Grok bridge.** Our context meter (occupied tokens from `_meta.totalTokens`) and upstream's per-turn token usage from `_meta.usage` are both kept.
+- **Grok recordings.** Regenerated with `rerecord --provider acp-grok`. `steer` is upstream's file with our meter values, because `rerecord` cut that cell short (170 of 222 lines) while the parity test replays it in full.
+- **Our thread-list tests** use `loadPluginApp` and `@get-bb/plugin/testing/app` now.
+
+Package: npm `bb-app@0.52.1` with `app/dist`, `server/dist/index.js`, `server/dist/start-server.js`, provider-acp `dist`, thread-list `dist` and the version replaced. A full local build differs from npm in no other bundled plugin. Build with `turbo run build --filter=bb-app... --concurrency=2`; turbo needs a real `pnpm` on PATH (a shim that runs `corepack pnpm` is in `~/.cache/pnpm-shim`).
+
+Rehearsal: the package ran as its own server with an empty data dir, its own HOME and ports 39886/39888, with copies of the plugins that do nothing outside bb. To check a new web app against real threads, use that server and answer only the thread, project, host and provider reads from the live API. A new web app on an old server does not work here: the thread-list RPC names changed.
+
+After the switch: every plugin that ran before runs, and five bundled ones are new (`bb--ai-services`, `bb--local-network`, `bb--prompt-history`, `bb--skills-marketplace`, `bb--terminals`). Archived view 415 of 415 top-level threads, 0 order violations.
+
+The desktop app has its own update: 0.52.0 and older let a crafted link run commands on the computer.
 
 ## Archived view: every thread, newest first (2027-01-02)
 
